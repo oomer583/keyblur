@@ -21,6 +21,16 @@ function mergeBoxes(boxes, gap = 2) {
     }
     out.push(cur);
   }
+  // stacked blocks (different rows, but padding makes them overlap vertically): split the overlap at its middle,
+  // so two lines never paint over each other and a block never spills far onto the neighbouring line.
+  out.sort((a, b) => a.y0 + a.y1 - b.y0 - b.y1);
+  for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) {
+    const a = out[i], b = out[j];
+    if (a.x0 >= b.x1 || b.x0 >= a.x1) continue; // no horizontal overlap
+    if (a.y1 <= b.y0) continue;                   // no vertical overlap
+    const mid = (a.y1 + b.y0) / 2;
+    if (mid - a.y0 > 4 && b.y1 - mid > 4) { a.y1 = mid; b.y0 = mid; }
+  }
   return out.map((b, id) => ({ id, ...b })).sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0).map((b, id) => ({ ...b, id }));
 }
 
