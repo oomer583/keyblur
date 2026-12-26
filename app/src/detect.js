@@ -222,7 +222,8 @@ function wrapContinuation(boxes, all) {
     const ny = Math.min(...below.map((w) => (w.y0 + w.y1) / 2));
     const next = rowOf(ny, h);
     if (!next.length || Math.abs(next[0].x0 - lineStart) > 1.2 * h) continue; // continuation starts at the same left edge
-    if (looksLabel(next[0].t)) continue;                  // a new NAME=value line, not a wrapped tail
+    if (looksLabel(next[0].t) || /^\d{1,4}$/.test(next[0].t)) continue; // a new NAME=value line / editor line number, not a wrapped tail
+    if (next.length > 3) continue;                        // a wrapped tail is one token (maybe split by OCR into 2-3 pieces), not a full line of words
     const keep = [];
     for (let i = 0; i < next.length; i++) { if (plain(next[i]) && next[i + 1] && plain(next[i + 1])) break; if (i > 0 && next[i].x0 - next[i - 1].x1 > 3 * h) break; keep.push(next[i]); }
     if (!keep.length) continue;
