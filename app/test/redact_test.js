@@ -44,7 +44,7 @@ function leaks(text) {
     const rev = await redact(f, regions, new Set([regions[0].id]));
     const revRaw = await sharp(rev).removeAlpha().raw().toBuffer();
     let revDiff = 0; const r0 = regions[0];
-    for (let y = Math.max(0, Math.floor(r0.y0)); y < Math.min(H, Math.ceil(r0.y1)); y++) for (let x = Math.max(0, Math.floor(r0.x0)); x < Math.min(W, Math.ceil(r0.x1)); x++) { const p = (y * W + x) * 3; if (regions.some((q) => q.id !== r0.id && x >= q.x0 && x < q.x1 && y >= q.y0 && y < q.y1)) continue; if (revRaw[p] !== src[p] || revRaw[p + 1] !== src[p + 1] || revRaw[p + 2] !== src[p + 2]) revDiff++; }
+    for (let y = Math.max(0, Math.floor(r0.y0)); y < Math.min(H, Math.ceil(r0.y1)); y++) for (let x = Math.max(0, Math.floor(r0.x0)); x < Math.min(W, Math.ceil(r0.x1)); x++) { const p = (y * W + x) * 3; if (regions.some((q) => q.id !== r0.id && x >= Math.floor(q.x0) && x < Math.ceil(q.x1) && y >= Math.floor(q.y0) && y < Math.ceil(q.y1))) continue; if (revRaw[p] !== src[p] || revRaw[p + 1] !== src[p + 1] || revRaw[p + 2] !== src[p + 2]) revDiff++; }
     const leaked = leaks((await o.ocr(out)).map((l) => l.map((w) => w.t).join('')).join(' '));
     const ok = leaked.length === 0 && changedOutside === 0 && nonSolidInside === 0 && revDiff === 0 && again.length === 0;
     if (!ok) bad++;
