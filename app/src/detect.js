@@ -46,6 +46,7 @@ const PATTERNS = [
   ['tr_password', '(?<![A-Za-z0-9_])[sSşŞ]ifre(?:m|miz|si)?\\s*(?:[:=]|is|:)?\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{6,})', 'i', 1],
   ['tr_password2', '(?<![A-Za-z0-9_])parola(?:m|miz|si)?\\s*(?:[:=])?\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{6,})', 'i', 1],
   // value runs to end of line and may contain spaces: OCR often inserts fake spaces inside keys
+  ['db_password_eol', '://[^\\s:/@]+:([^\\s@]{6,})@?$', '', 1],
   ['kv_secret', '(?:password|passwd|pass|secret|token|api[_-]?key|\\bkey)\\s*[:=]\\s*["\']?([^\\s"\'].{5,})$', 'i', 1],
 ].map(([n, src, fl, g]) => [n, new RegExp(src, 'gd' + fl), g]);
 
@@ -191,8 +192,48 @@ function splitColumns(lines) {
 function detectFromLines(lines) {
   const boxes = [];
   for (const seg of splitColumns(lines)) boxes.push(...detectLine(seg));
-  growAcrossRow(boxes, lines.flat());
+  const all = lines.flat();
+  growAcrossRow(boxes, all);
+  boxes.push(...wrapContinuation(boxes, all));
   return boxes;
+}
+
+// A long secret can be soft-wrapped by the app (chat bubble, code block, terminal): the first row reaches the right margin
+// and the rest continues on the next row, starting at the same left edge. Cover that tail too (chains of up to 4 rows).
+function wrapContinuation(boxes, all) {
+  const out = [];
+  const plain = (w) => /^[a-z]{2,12}[.,;:!?]?$/.test(w.t);
+  const looksLabel = (t) => /^[A-Za-z_][A-Za-z0-9_]*[=:]/.test(t);
+  const rowOf = (cy, h) => all.filter((w) => Math.abs((w.y0 + w.y1) / 2 - cy) <= 0.5 * h).sort((a, c) => a.x0 - c.x0);
+  const queue = boxes.filter((b) => !b.kind.startsWith('card')).map((b) => ({ b, depth: 0 }));
+  while (queue.length) {
+    const { b, depth } = queue.shift();
+    if (depth >= 4) continue;
+    const h = b.medH, cy = (b.y0 + b.y1) / 2;
+    const row = rowOf(cy, h);
+    if (!row.length) continue;
+    const near = all.filter((w) => Math.abs((w.y0 + w.y1) / 2 - cy) <= 7 * h && w.x0 >= row[0].x0 - 3 * h);
+    const margin = Math.max(...near.map((w) => w.x1));
+    if (b.rx1 < margin - 2.5 * h) continue;              // the secret ended before the right margin: nothing wrapped
+    const lineStart = row[0].x0;
+    // next row: first row whose centre is 0.9..2.6 text heights below
+    const below = all.filter((w) => { const d = (w.y0 + w.y1) / 2 - cy; return d > 0.9 * h && d < 2.6 * h; });
+    if (!below.length) continue;
+    const ny = Math.min(...below.map((w) => (w.y0 + w.y1) / 2));
+    const next = rowOf(ny, h);
+    if (!next.length || Math.abs(next[0].x0 - lineStart) > 1.2 * h) continue; // continuation starts at the same left edge
+    if (looksLabel(next[0].t)) continue;                  // a new NAME=value line, not a wrapped tail
+    const keep = [];
+    for (let i = 0; i < next.length; i++) { if (plain(next[i]) && next[i + 1] && plain(next[i + 1])) break; if (i > 0 && next[i].x0 - next[i - 1].x1 > 3 * h) break; keep.push(next[i]); }
+    if (!keep.length) continue;
+    if (keep.length > 1 && keep.every(plain)) continue;
+    if (keep.length === 1 && plain(keep[0]) && next.length > 1) continue;
+    const nb = { kind: 'wrap', medH: h, rx0: keep[0].x0, rx1: Math.max(...keep.map((w) => w.x1)),
+      x0: keep[0].x0 - PAD_L * h, x1: Math.max(...keep.map((w) => w.x1)) + PAD_X * h,
+      y0: Math.min(...keep.map((w) => w.y0)) - PAD_Y * h, y1: Math.max(...keep.map((w) => w.y1)) + PAD_Y * h };
+    out.push(nb); queue.push({ b: nb, depth: depth + 1 });
+  }
+  return out;
 }
 
 // OCR can cut one UI row into several fragments (even duplicated ones). Grow every box to the right over the
