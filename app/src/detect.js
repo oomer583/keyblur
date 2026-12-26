@@ -4,7 +4,7 @@
 
 const COL_GAP = 3.0;
 const PAD_X = 0.9;
-const PAD_Y = 0.35;
+const PAD_Y = 0.45;
 
 function shannon(s) {
   const c = new Map();
@@ -30,18 +30,18 @@ const PATTERNS = [
   ['openai_key', 'sk-[A-Za-z0-9_\\-\\]\\[| ]{20,}', '', 0],
   ['github_token', 'gh[pousr]_[A-Za-z0-9/|!]{30,}', '', 0],
   ['aws_access_key_id', 'AKIA[0-9A-Z]{16}', '', 0],
-  ['google_key', 'AIza[0-9A-Za-z_\\- ]{30,}', '', 0],
+  ['google_key', 'A[Il1]za[0-9A-Za-z_\\- ]{30,}', '', 0],
   ['slack_token', 'xox[baprs]-\\s*\\d{8,}[0-9A-Za-z\\- ]*', '', 0],
   ['slack_tail', '\\d{9,}\\s*-\\s*[A-Za-z0-9]{20,}', '', 0],
-  ['stripe_key', 'sk_(?:test|live)_[0-9a-zA-Z]{16,}', '', 0],
+  ['stripe_key', 'sk[_\\s]+(?:test|live)[_\\s]+[0-9a-zA-Z]{16,}', '', 0],
   ['jwt', 'eyJ[A-Za-z0-9_\\-]{5,}\\.[A-Za-z0-9_\\-]{5,}\\.[A-Za-z0-9_\\-]{5,}', '', 0],
   ['bearer', '[Bb]earer\\s+([A-Za-z0-9._\\-]{20,})', '', 1],
   ['private_key', '-----BEGIN [A-Z ]*PRIVATE KEY-----', '', 0],
-  ['db_password', ':\\s*/\\s*/\\s*[^:/\\s]+:\\s*([^@\\s]{4,})\\s*@', '', 1],
+  ['db_password', ':\\s*/\\s*/\\s*[^:/\\s]+:\\s*(\\S{4,})\\s*@(?=[A-Za-z0-9.\\-]+)', '', 1],
   ['url_token', '[?&](?:token|access_token|api_key|key|secret|code)=([A-Za-z0-9._\\-]{8,})', '', 1],
   ['said_password', '\\b(?:password|passwd|passcode|pwd)\\s+(?:is|was)\\s*[:=]?\\s*["\']?([^\\s"\',;]{6,})', 'i', 1],
   // value runs to end of line and may contain spaces: OCR often inserts fake spaces inside keys
-  ['kv_secret', '(?:password|passwd|pass|secret|token|api[_-]?key)\\s*[:=]\\s*["\']?([^\\s"\'].{5,})$', 'i', 1],
+  ['kv_secret', '(?:password|passwd|pass|secret|token|api[_-]?key|\\bkey)\\s*[:=]\\s*["\']?([^\\s"\'].{5,})$', 'i', 1],
 ].map(([n, src, fl, g]) => [n, new RegExp(src, 'gd' + fl), g]);
 
 const CARD_RE = /(?<![\d])(?:\d[ \-]?){13,19}(?![\d])/g;
@@ -156,7 +156,7 @@ function detectLine(words) {
       y0 = Math.min(y0, ...keep.map((w) => w.y0));
       y1 = Math.max(y1, ...keep.map((w) => w.y1));
     }
-    boxes.push({ kind, medH, rx1: x1, x0: x0 - PAD_X * medH, y0: y0 - PAD_Y * medH, x1: x1 + PAD_X * medH, y1: y1 + PAD_Y * medH });
+    boxes.push({ kind, medH, rx0: x0, rx1: x1, x0: x0 - PAD_X * medH, y0: y0 - PAD_Y * medH, x1: x1 + PAD_X * medH, y1: y1 + PAD_Y * medH });
   }
   return boxes;
 }
@@ -203,6 +203,17 @@ function growAcrossRow(boxes, allWords) {
       if (plain(w) && row[i + 1] && plain(row[i + 1])) break;
       cur = Math.max(cur, w.x1); y0 = Math.min(y0, w.y0); y1 = Math.max(y1, w.y1);
     }
+    // key pieces to the LEFT (separate OCR fragment that holds the start of the key): only key-like words, so labels stay visible
+    const left = allWords
+      .filter((w) => { const cy = (w.y0 + w.y1) / 2; return cy >= cy0 - 0.3 * b.medH && cy <= cy1 + 0.3 * b.medH && w.x1 <= b.rx0 + 2; })
+      .sort((a, c) => c.x1 - a.x1);
+    let curL = b.rx0;
+    for (const w of left) {
+      const keyLike = w.t.length >= 6 && /\d/.test(w.t) && /[A-Za-z]/.test(w.t);
+      if (!keyLike || curL - w.x1 > 8 * b.medH) break;
+      curL = Math.min(curL, w.x0); y0 = Math.min(y0, w.y0); y1 = Math.max(y1, w.y1);
+    }
+    b.rx0 = curL; b.x0 = curL - PAD_X * b.medH;
     b.rx1 = cur; b.x1 = cur + PAD_X * b.medH; b.y0 = y0 - PAD_Y * b.medH; b.y1 = y1 + PAD_Y * b.medH;
   }
 }
