@@ -4,7 +4,7 @@
 
 const COL_GAP = 3.0;
 const PAD_X = 0.9;
-const PAD_L_LABEL = 0.45; // same as PAD_L: the "NAME=" label-side rule is switched off (kept as a knob)
+const PAD_L_LABEL = 0.2; // pad on the label side of a NAME=value secret // pad on the label side of a NAME=value secret // same as PAD_L: the "NAME=" label-side rule is switched off (kept as a knob)
 const PAD_L = 0.45; // smaller on the left so a "NAME=" label stays readable
 const PAD_Y = 0.45;
 

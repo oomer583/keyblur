@@ -42,7 +42,7 @@ It handles dark and light themes, coloured chat bubbles, selected rows, secrets 
 - Tested only on Windows 11, one PC, screens captured at 1920×1080. macOS and Linux are untested.
 - Full-screen capture only. No region or window selection yet.
 - Plain-letter secrets with no digit or symbol are not detected as such (a password like `correcthorse`).
-- A label is sometimes clipped by a few pixels, for example `GITHUB_TOKE`.
+- A label next to a secret can still lose its last letter on some screens.
 - Scanning takes a few seconds, longer on busy screens.
 - The detector was built from fake secrets only. It can miss real formats we have not seen.
 - **Always look at the preview before you share an image.**
