@@ -40,7 +40,8 @@ const PATTERNS = [
   ['db_password', ':\\s*/\\s*/\\s*[^:/\\s]+:\\s*([^@\\s]{4,})\\s*@', '', 1],
   ['url_token', '[?&](?:token|access_token|api_key|key|secret|code)=([A-Za-z0-9._\\-]{8,})', '', 1],
   ['said_password', '\\b(?:password|passwd|passcode|pwd)\\s+(?:is|was)\\s*[:=]?\\s*["\']?([^\\s"\',;]{6,})', 'i', 1],
-  ['kv_secret', '(?:password|passwd|pass|secret|token|api[_-]?key)\\s*[:=]\\s*["\']?([^\\s"\']{6,})', 'i', 1],
+  // value runs to end of line and may contain spaces: OCR often inserts fake spaces inside keys
+  ['kv_secret', '(?:password|passwd|pass|secret|token|api[_-]?key)\\s*[:=]\\s*["\']?([^\\s"\'].{5,})$', 'i', 1],
 ].map(([n, src, fl, g]) => [n, new RegExp(src, 'gd' + fl), g]);
 
 const CARD_RE = /(?<![\d])(?:\d[ \-]?){13,19}(?![\d])/g;
@@ -95,7 +96,7 @@ function findSpans(line) {
 }
 
 const EXTEND_TO_EOL = new Set(['slack_tail', 'anthropic_key', 'openai_key', 'github_token', 'aws_access_key_id',
-  'google_key', 'slack_token', 'stripe_key', 'jwt', 'bearer', 'url_token']);
+  'google_key', 'slack_token', 'stripe_key', 'jwt', 'bearer', 'url_token', 'kv_secret', 'entropy']);
 
 const median = (a) => { const s = [...a].sort((x, y) => x - y); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; };
 
@@ -130,6 +131,15 @@ function detectLine(words) {
       const cwl = (last.x1 - last.x0) / Math.max(1, le - ls);
       if (s > fs) x0 = first.x0 + cwf * (s - fs);
       if (e < le) x1 = last.x0 + cwl * (e - ls);
+    }
+    // OCR may cut one token into several words with tiny gaps: grow the box over every word that touches it,
+    // so a partly-read key can never leave its tail uncovered.
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const w of words) {
+        if (w.x0 > x1 && w.x0 - x1 < 0.55 * medH) { x1 = w.x1; y0 = Math.min(y0, w.y0); y1 = Math.max(y1, w.y1); grew = true; }
+        else if (w.x1 < x0 && x0 - w.x1 < 0.55 * medH) { x0 = w.x0; y0 = Math.min(y0, w.y0); y1 = Math.max(y1, w.y1); grew = true; }
+      }
     }
     if (EXTEND_TO_EOL.has(kind)) {
       const lw = words.filter((w) => w.x0 >= x0 - 1);
