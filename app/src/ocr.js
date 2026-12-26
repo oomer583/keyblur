@@ -11,7 +11,7 @@ const CACHE_DIR = path.join(require('os').tmpdir(), 'keyblur-lang');
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 fs.copyFileSync(path.join(LANG_PATH, 'eng.traineddata.gz'), path.join(CACHE_DIR, 'eng.traineddata'));
 
-async function createOcr({ strips = Math.min(6, Math.max(2, require('os').cpus().length - 2)), unsure = 0.15 } = {}) {
+async function createOcr({ extra = true, strips = Math.min(6, Math.max(2, require('os').cpus().length - 2)), unsure = 0.15 } = {}) {
   const workers = [];
   for (let i = 0; i < strips; i++) {
     const w = await createWorker('eng', 1, { cachePath: CACHE_DIR, cacheMethod: 'readOnly' });
@@ -19,13 +19,14 @@ async function createOcr({ strips = Math.min(6, Math.max(2, require('os').cpus()
     workers.push(w);
   }
   // returns lines: [[{t,x0,y0,x1,y1}]] in ORIGINAL image pixels
-  async function pass(input, upscale) {
+  async function pass(input, upscale, mode) {
     const meta = await sharp(input).metadata();
     const H = meta.height, W = meta.width;
     const stats = await sharp(input).removeAlpha().greyscale().stats();
     const dark = stats.channels[0].mean < 127;
     let pipe = sharp(input).removeAlpha().greyscale();
-    if (dark) pipe = pipe.negate({ alpha: false });
+    if (mode === 'light') pipe = pipe.threshold(170); // light text on ANY background (e.g. white on a teal highlight): keep only the bright pixels
+    else if (dark) pipe = pipe.negate({ alpha: false });
     if (upscale !== 1) pipe = pipe.resize(Math.round(W * upscale), Math.round(H * upscale), { kernel: 'cubic' });
     const base = await pipe.png().toBuffer();
     const sh = Math.round(H * upscale), sw = Math.round(W * upscale);
@@ -64,7 +65,44 @@ async function createOcr({ strips = Math.min(6, Math.max(2, require('os').cpus()
       if (meta.width * meta.height * scale * scale > 12e6) break;
       lines = await pass(input, scale);
     }
+    if (extra) lines = lines.concat(await extraLines(input, lines));
     return lines;
+  }
+  // Second look for light text on mid-tone backgrounds (selected rows, coloured buttons, banners) that the main pass cannot read:
+  // keep only the words that do not overlap anything the main pass already found.
+  // Rows that hold a wide coloured mid-tone area (a selected chat row, a banner, a coloured button bar): the only places
+  // where this second look is worth its time. Found on a 1/4-size copy.
+  async function colouredBands(input) {
+    const { data, info } = await sharp(input).removeAlpha().resize({ width: 480, fit: 'inside' }).raw().toBuffer({ resolveWithObject: true });
+    const w = info.width, h = info.height, rowsHit = [];
+    for (let y = 0; y < h; y++) {
+      let n = 0;
+      for (let x = 0; x < w; x++) {
+        const p = (y * w + x) * 3, r = data[p], g = data[p + 1], b = data[p + 2];
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b), lum = 0.3 * r + 0.59 * g + 0.11 * b;
+        if (mx > 0 && (mx - mn) / mx > 0.35 && lum > 50 && lum < 200) n++;
+      }
+      rowsHit.push(n > 0.12 * w);
+    }
+    const k = info.height ? (await sharp(input).metadata()).height / h : 1, bands = [];
+    for (let y = 0; y < h; y++) if (rowsHit[y]) { let y2 = y; while (y2 + 1 < h && rowsHit[y2 + 1]) y2++; if (y2 - y >= 3) bands.push([Math.max(0, Math.floor((y - 2) * k)), Math.ceil((y2 + 3) * k)]); y = y2; }
+    return bands;
+  }
+  async function extraLines(input, lines) {
+    const known = lines.flat();
+    const meta = await sharp(input).metadata();
+    const inside = (w) => known.some((k) => { const cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2; return cx >= k.x0 - 2 && cx <= k.x1 + 2 && cy >= k.y0 - 2 && cy <= k.y1 + 2; });
+    const out = [];
+    for (const [t0, t1] of await colouredBands(input)) {
+      const top = Math.max(0, t0), height = Math.min(meta.height, t1) - top;
+      if (height < 8) continue;
+      const crop = await sharp(input).extract({ left: 0, top, width: meta.width, height }).png().toBuffer();
+      for (const l of await pass(crop, 1, 'light')) {
+        const ws = l.map((w) => ({ ...w, y0: w.y0 + top, y1: w.y1 + top })).filter((w) => w.t.length >= 3 && !inside(w));
+        if (ws.length) out.push(ws);
+      }
+    }
+    return out;
   }
   return { ocr, close: () => Promise.all(workers.map((w) => w.terminate())) };
 }

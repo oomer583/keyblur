@@ -41,7 +41,7 @@ const PATTERNS = [
   ['private_key', '-----BEGIN [A-Z ]*PRIVATE KEY-----', '', 0],
   ['db_password', ':\\s*/\\s*/\\s*[^:/\\s]+:\\s*(\\S{4,})\\s*@(?=[A-Za-z0-9.\\-]+)', '', 1],
   ['url_token', '[?&](?:token|access_token|api_key|key|secret|code)=([A-Za-z0-9._\\-]{8,})', '', 1],
-  ['said_password', '\\b(?:password|passwd|passcode|pwd)\\s+(?:is|was)\\s*[:=]?\\s*["\']?([^\\s"\',;]{6,})', 'i', 1],
+  ['said_password', '(?:password|passwd|passcode|pwd)\\s*(?:is|was)\\s*[:=]?\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{3,}(?:\\s+(?=\\S*[\\d!@#$%^&*|])[^\\s"\',;]+){0,2}|[^\\s"\',;]{6,})', 'i', 1],
   // Turkish: "Şifrem Zq8!..." / "parola: ..." (value must contain a digit or symbol, to skip normal words)
   ['tr_password', '(?<![A-Za-z0-9_])[sSşŞ]ifre(?:m|miz|si)?\\s*(?:[:=]|is|:)?\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{6,})', 'i', 1],
   ['tr_password2', '(?<![A-Za-z0-9_])parola(?:m|miz|si)?\\s*(?:[:=])?\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{6,})', 'i', 1],
@@ -189,7 +189,19 @@ function splitColumns(lines) {
   return out;
 }
 
+// OCR sometimes returns a word box that runs over the words after it (its right edge is too far right). Positions inside a word
+// are estimated from its width, so a too-wide box shifts the estimate and can leave the start of a secret uncovered.
+// A word cannot extend past the start of the next word on the same row: clamp it.
+function clampOverlaps(lines) {
+  return lines.map((l) => {
+    const ws = l.map((w) => ({ ...w })).sort((a, b) => a.x0 - b.x0);
+    for (let i = 0; i + 1 < ws.length; i++) if (ws[i].x1 > ws[i + 1].x0 + 1 && ws[i + 1].x0 > ws[i].x0) ws[i].x1 = ws[i + 1].x0 - 1;
+    return ws;
+  });
+}
+
 function detectFromLines(lines) {
+  lines = clampOverlaps(lines);
   const boxes = [];
   for (const seg of splitColumns(lines)) boxes.push(...detectLine(seg));
   const all = lines.flat();
