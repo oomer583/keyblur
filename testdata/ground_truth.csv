@@ -1,0 +1,96 @@
+image,kind,role,type,text_len,text_sha256,x0,y0,x1,y1,theme,font_px,format,scale
+pos_01.jpg,pos,secret,openai_key,56,12f82eb70ae07c07,278,100,885,123,dark,24,jpg q60,0.75
+pos_02.jpg,pos,secret,db_password,13,0fdb55e507cf6b91,406,114,547,138,dark,18,jpg q60,1.0
+pos_02.jpg,pos,secret,stripe_key,32,b345cb4cbac5ed13,276,141,623,165,dark,18,jpg q60,1.0
+pos_02.jpg,pos,secret,openai_key,56,5847abe44d5324f5,244,168,851,192,dark,18,jpg q60,1.0
+pos_03.png,pos,secret,github_token,40,88979d8a313c0bd7,94,245,705,275,dark,24,png,1.0
+pos_04.jpg,pos,secret,anthropic_key,93,10f9f4cfb4be5a8b,154,87,1163,111,light,18,jpg q60,1.0
+pos_04.jpg,pos,secret,google_key,39,363ca92991e9296a,154,114,577,138,light,18,jpg q60,1.0
+pos_05.png,pos,secret,jwt,156,d7221f5ce6d2789b,209,123,1523,143,light,14,png,1.0
+pos_06.png,pos,secret,aws_access_key_id,20,2a6b372435a9686e,389,97,678,127,dark,24,png,1.0
+pos_06.png,pos,secret,aws_secret_key,40,56d780361e3744f4,447,134,1025,164,dark,24,png,1.0
+pos_07.png,pos,secret,private_key_header,27,3021d90eb9437b2d,100,60,490,90,light,24,png,1.0
+pos_07.png,pos,secret,private_key_body,64,3c5f05e25d8d9f79,100,97,1025,127,light,24,png,1.0
+pos_07.png,pos,secret,private_key_body,64,98fd719b17f9c39c,100,134,1025,164,light,24,png,1.0
+pos_07.png,pos,secret,private_key_body,64,fb3eacb81e3da95e,100,171,1025,201,light,24,png,1.0
+pos_08.jpg,pos,secret,card_number,17,82ef2fc3d0b23b9f,100,61,207,76,dark,14,jpg q60,0.75
+pos_09.jpg,pos,secret,url_token,32,5699fd3a062e8180,718,60,1180,90,light,24,jpg q60,1.0
+pos_10.png,pos,secret,openai_key,56,ad7466294f5f25d6,279,102,750,122,light,14,png,1.0
+pos_11.png,pos,secret,google_key,39,54f5580a5dabd9b4,166,86,484,104,light,18,png,0.75
+pos_11.png,pos,secret,slack_token,56,62295cfe1b304d96,199,106,654,124,light,18,png,0.75
+pos_12.png,pos,secret,password,13,000007afb078187d,158,60,311,84,light,18,png,1.0
+pos_12.png,pos,secret,password,13,bf929994208f682d,149,114,304,138,light,18,png,1.0
+pos_13.png,pos,secret,openai_key,56,0ab94ece7eafa4d8,371,134,1180,164,light,24,png,1.0
+pos_14.png,pos,secret,db_password,13,90ee17336c0977a0,321,102,430,122,dark,14,png,1.0
+pos_14.png,pos,secret,stripe_key,32,4e24dd9fbae32c62,220,123,489,143,dark,14,png,1.0
+pos_14.png,pos,secret,openai_key,56,8f92bb1ee241173f,194,144,666,164,dark,14,png,1.0
+pos_15.png,pos,secret,github_token,40,9620ca07237079d0,76,195,528,219,dark,18,png,1.0
+pos_16.png,pos,secret,anthropic_key,93,cc9a4a57e01bc8ae,125,81,908,101,dark,14,png,1.0
+pos_16.png,pos,secret,google_key,39,442d6628655549a0,125,102,454,122,dark,14,png,1.0
+pos_17.jpg,pos,secret,jwt,156,7fe1b9c2e4c5ed75,263,141,1954,165,dark,18,jpg q60,1.0
+pos_18.png,pos,secret,aws_access_key_id,20,d9076fe4e42b0b76,223,65,386,83,dark,18,png,0.75
+pos_18.png,pos,secret,aws_secret_key,40,73ad5b178831d846,256,86,581,104,dark,18,png,0.75
+pos_19.jpg,pos,secret,private_key_header,27,3021d90eb9437b2d,51,45,222,60,dark,14,jpg q60,0.75
+pos_19.jpg,pos,secret,private_key_body,64,8c527c49712d500f,51,61,455,76,dark,14,jpg q60,0.75
+pos_19.jpg,pos,secret,private_key_body,64,3df3841068e56332,51,76,455,92,dark,14,jpg q60,0.75
+pos_19.jpg,pos,secret,private_key_body,64,f66d9d6a4af2a059,51,92,455,107,dark,14,jpg q60,0.75
+pos_20.png,pos,secret,card_number,19,9219e0affa4b86cd,159,73,359,95,light,24,png,0.75
+pos_21.jpg,pos,secret,url_token,32,ad2aa272dd757974,718,60,1180,90,light,24,jpg q40,1.0
+pos_22.png,pos,secret,openai_key,56,bfbe0aa67da92c03,279,102,750,122,dark,14,png,1.0
+pos_23.jpg,pos,secret,google_key,39,2cc85ff00efba310,177,102,506,122,light,14,jpg q60,1.0
+pos_23.jpg,pos,secret,slack_token,56,b81b538b4bd6263f,211,123,683,143,light,14,jpg q60,1.0
+pos_24.png,pos,secret,password,13,c536302acc882f54,128,60,240,80,light,14,png,1.0
+pos_24.png,pos,secret,password,13,797dfa9d4627d29d,121,102,242,122,light,14,png,1.0
+pos_25.jpg,pos,secret,openai_key,56,8b2ff07bc19d0750,371,134,1180,164,light,24,jpg q60,1.0
+pos_26.png,pos,secret,db_password,13,26b4f63e3fe6463a,321,102,430,122,dark,14,png,1.0
+pos_26.png,pos,secret,stripe_key,32,0498e153de90cc85,220,123,489,143,dark,14,png,1.0
+pos_26.png,pos,secret,openai_key,56,0c27c8999e2b11c7,194,144,666,164,dark,14,png,1.0
+pos_27.png,pos,secret,github_token,40,8e232d5e39b10a6c,94,245,656,275,light,24,png,1.0
+pos_28.png,pos,secret,anthropic_key,93,5a3b6f0bb3dd8c2e,125,81,908,101,dark,14,png,1.0
+pos_28.png,pos,secret,google_key,39,42cd3ec26c4900fa,125,102,454,122,dark,14,png,1.0
+pos_29.jpg,pos,secret,jwt,156,79ef680278ac08e7,263,141,1954,165,dark,18,jpg q40,1.0
+pos_30.jpg,pos,secret,aws_access_key_id,20,b2cec821bf7acf89,236,81,405,101,light,14,jpg q60,1.0
+pos_30.jpg,pos,secret,aws_secret_key,40,bf84bde9bcc95bd9,270,102,607,122,light,14,jpg q60,1.0
+neg_01.png,neg,decoy,git_sha,40,225f6f524f91a181,83,60,420,80,dark,14,png,1.0
+neg_01.png,neg,decoy,git_sha,40,144d8036f4c6a78b,83,102,420,122,dark,14,png,1.0
+neg_01.png,neg,decoy,git_sha,40,30f17748c0d4bac8,83,144,420,164,dark,14,png,1.0
+neg_02.jpg,neg,decoy,git_sha,40,711a2760cb21624e,100,60,534,84,dark,18,jpg q40,1.0
+neg_02.jpg,neg,decoy,git_sha,40,ad12b5c82d6f3242,100,114,534,138,dark,18,jpg q40,1.0
+neg_02.jpg,neg,decoy,git_sha,40,e3e0a7b48f0474c0,100,168,534,192,dark,18,jpg q40,1.0
+neg_03.png,neg,decoy,git_sha,40,5c5f7060c63cdc10,83,60,420,80,dark,14,png,1.0
+neg_03.png,neg,decoy,git_sha,40,dece864262112202,83,102,420,122,dark,14,png,1.0
+neg_03.png,neg,decoy,git_sha,40,78120b4a42cbe36e,83,144,420,164,dark,14,png,1.0
+neg_04.jpg,neg,decoy,uuid,36,8aad8bf4f16a5391,144,60,447,80,light,14,jpg q60,1.0
+neg_04.jpg,neg,decoy,uuid,36,bfa6bb00d3340870,144,81,447,101,light,14,jpg q60,1.0
+neg_04.jpg,neg,decoy,uuid,36,706efe165c6b044c,144,102,447,122,light,14,jpg q60,1.0
+neg_05.jpg,neg,decoy,uuid,36,dbe9cbc3950bb898,173,45,563,68,dark,24,jpg q60,0.75
+neg_05.jpg,neg,decoy,uuid,36,f909d54e9517f63b,173,73,563,95,dark,24,jpg q60,0.75
+neg_05.jpg,neg,decoy,uuid,36,94d2428a4ec38b82,173,100,563,123,dark,24,jpg q60,0.75
+neg_06.png,neg,decoy,file_path,77,7fef0b8c3c46d82c,18,45,853,68,light,24,png,0.75
+neg_06.png,neg,decoy,file_path,75,babcd44e0b8b8c12,18,73,831,95,light,24,png,0.75
+neg_07.png,neg,decoy,file_path,77,7fef0b8c3c46d82c,18,45,644,63,light,18,png,0.75
+neg_07.png,neg,decoy,file_path,75,babcd44e0b8b8c12,18,65,628,83,light,18,png,0.75
+neg_08.jpg,neg,decoy,long_url,89,753ae7beb2f694a2,24,60,774,80,dark,14,jpg q40,1.0
+neg_08.jpg,neg,decoy,long_url,90,a18c3247eb6a5abc,24,81,782,101,dark,14,jpg q40,1.0
+neg_09.png,neg,decoy,long_url,89,753ae7beb2f694a2,18,45,983,68,dark,24,png,0.75
+neg_09.png,neg,decoy,long_url,90,a18c3247eb6a5abc,18,73,994,95,dark,24,png,0.75
+neg_10.png,neg,decoy,npm_integrity,95,7c9c7a8846e78c5c,139,45,739,60,dark,14,png,0.75
+neg_10.png,neg,decoy,npm_integrity,95,da9dff7ff7656e52,139,61,739,76,dark,14,png,0.75
+neg_11.png,neg,decoy,npm_integrity,95,325dd559b7868de6,186,60,986,80,dark,14,png,1.0
+neg_11.png,neg,decoy,npm_integrity,95,766352c9e8f52147,186,81,986,101,dark,14,png,1.0
+neg_12.png,neg,decoy,order_code,12,b5d31b7cabb1cbb7,76,45,153,60,dark,14,png,0.75
+neg_12.png,neg,decoy,order_code,17,c799e928f0055144,75,61,189,76,dark,14,png,0.75
+neg_12.png,neg,decoy,order_code,14,013dbbc2e3c14a39,69,76,169,92,dark,14,png,0.75
+neg_13.png,neg,decoy,order_code,12,2d45620c4d0746b5,101,60,207,80,dark,14,png,1.0
+neg_13.png,neg,decoy,order_code,17,f5461c3fa8df965f,100,81,253,101,dark,14,png,1.0
+neg_13.png,neg,decoy,order_code,14,b9bb519a698e0aa3,92,102,212,122,dark,14,png,1.0
+neg_14.png,neg,decoy,base64_image,144,52d0c8b7ccfa17cd,580,60,2141,84,light,18,png,1.0
+neg_15.png,neg,decoy,base64_image,138,9bebbfb6115a45d6,433,45,1929,68,dark,24,png,0.75
+neg_16.png,neg,decoy,base64_image,142,e4bb5283f1c99408,428,60,1968,84,light,18,png,1.0
+neg_17.jpg,neg,decoy,base64_image,140,d15afce3ce0c4b79,259,45,1144,60,dark,14,jpg q60,0.75
+neg_18.png,neg,decoy,base64_image_no_prefix,144,8940b32c2a0ed461,259,60,2340,90,dark,24,png,1.0
+neg_19.jpg,neg,decoy,hex_color,6,bef7a59f1d481745,158,45,207,63,dark,18,jpg q40,0.75
+neg_19.jpg,neg,decoy,hex_color,6,472984fbc4653436,150,65,199,83,dark,18,jpg q40,0.75
+neg_19.jpg,neg,decoy,hex_color,6,8e471ce2f2c797b8,142,86,191,104,dark,18,jpg q40,0.75
+neg_20.jpg,neg,decoy,mac,17,bea65d2cd0224aeb,96,60,342,90,light,24,jpg q60,1.0
+neg_20.jpg,neg,decoy,ipv6,39,56ff37a7f38fd2ae,96,97,660,127,light,24,jpg q60,1.0
