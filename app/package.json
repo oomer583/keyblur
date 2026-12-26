@@ -1,0 +1,16 @@
+{
+  "name": "keyblur",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Local-only tool that finds and blurs secrets in screenshots",
+  "license": "UNLICENSED",
+  "main": "src/main.js",
+  "scripts": {
+    "test:detect": "node test/parity.js"
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "sharp": "^0.33.0",
+    "tesseract.js": "^5.1.1"
+  }
+}

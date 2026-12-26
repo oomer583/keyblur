@@ -1,0 +1,172 @@
+'use strict';
+// keyblur detector: OCR words -> secret boxes. Port of bench/bench.py (Python prototype).
+// Local only: nothing here touches the network.
+
+const COL_GAP = 3.0;
+const PAD_X = 0.9;
+const PAD_Y = 0.35;
+
+function shannon(s) {
+  const c = new Map();
+  for (const ch of s) c.set(ch, (c.get(ch) || 0) + 1);
+  let h = 0;
+  for (const n of c.values()) { const p = n / s.length; h -= p * Math.log2(p); }
+  return h;
+}
+
+function luhnOk(digits) {
+  let total = 0, alt = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let d = digits.charCodeAt(i) - 48;
+    if (alt) { d *= 2; if (d > 9) d -= 9; }
+    total += d; alt = !alt;
+  }
+  return total % 10 === 0;
+}
+
+// [name, regex source, flags, group index of the secret part]
+const PATTERNS = [
+  ['anthropic_key', 'sk-ant-[A-Za-z0-9_\\-]{20,}', '', 0],
+  ['openai_key', 'sk-[A-Za-z0-9_\\-\\]\\[| ]{20,}', '', 0],
+  ['github_token', 'gh[pousr]_[A-Za-z0-9/|!]{30,}', '', 0],
+  ['aws_access_key_id', 'AKIA[0-9A-Z]{16}', '', 0],
+  ['google_key', 'AIza[0-9A-Za-z_\\- ]{30,}', '', 0],
+  ['slack_token', 'xox[baprs]-\\s*\\d{8,}[0-9A-Za-z\\- ]*', '', 0],
+  ['slack_tail', '\\d{9,}\\s*-\\s*[A-Za-z0-9]{20,}', '', 0],
+  ['stripe_key', 'sk_(?:test|live)_[0-9a-zA-Z]{16,}', '', 0],
+  ['jwt', 'eyJ[A-Za-z0-9_\\-]{5,}\\.[A-Za-z0-9_\\-]{5,}\\.[A-Za-z0-9_\\-]{5,}', '', 0],
+  ['bearer', '[Bb]earer\\s+([A-Za-z0-9._\\-]{20,})', '', 1],
+  ['private_key', '-----BEGIN [A-Z ]*PRIVATE KEY-----', '', 0],
+  ['db_password', ':\\s*/\\s*/\\s*[^:/\\s]+:\\s*([^@\\s]{4,})\\s*@', '', 1],
+  ['url_token', '[?&](?:token|access_token|api_key|key|secret|code)=([A-Za-z0-9._\\-]{8,})', '', 1],
+  ['said_password', '\\b(?:password|passwd|passcode|pwd)\\s+(?:is|was)\\s*[:=]?\\s*["\']?([^\\s"\',;]{6,})', 'i', 1],
+  ['kv_secret', '(?:password|passwd|pass|secret|token|api[_-]?key)\\s*[:=]\\s*["\']?([^\\s"\']{6,})', 'i', 1],
+].map(([n, src, fl, g]) => [n, new RegExp(src, 'gd' + fl), g]);
+
+const CARD_RE = /(?<![\d])(?:\d[ \-]?){13,19}(?![\d])/g;
+const B64_HEAD4 = ['iVBO', '/9j/', 'R0lG', 'UklG', 'JVBE', 'PHN2'];
+const UUIDISH_RE = /^[0-9A-Za-z]{7,9}-[0-9A-Za-z]{3,5}-[0-9A-Za-z]{3,5}-[0-9A-Za-z]{3,5}-[0-9A-Za-z]{11,13}$/;
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const HEX40_RE = /^[0-9a-fA-F]{40}$/;
+const ENTROPY_TOKEN_RE = /[A-Za-z0-9+/=_\-]{20,}/g;
+const HEXISH = new Set('0123456789abcdefABCDEF' + 'lIOo');
+
+const norm = (s) => s.toLowerCase().replace(/0/g, 'o').replace(/1/g, 'l').replace(/i/g, 'l').replace(/\|/g, 'l');
+const HEAD4_N = B64_HEAD4.map(norm);
+const hasImageHead = (s) => HEAD4_N.includes(norm(s.slice(0, 4)));
+function looksLikeGitSha(tok) {
+  if (tok.length < 38 || tok.length > 42) return false;
+  let n = 0; for (const c of tok) if (HEXISH.has(c)) n++;
+  return n / tok.length >= 0.9;
+}
+
+function entropyCandidates(line) {
+  const out = [];
+  for (const m of line.matchAll(ENTROPY_TOKEN_RE)) {
+    const tok = m[0];
+    if (UUID_RE.test(tok) || UUIDISH_RE.test(tok) || HEX40_RE.test(tok) || looksLikeGitSha(tok)) continue;
+    if (hasImageHead(tok) || tok.startsWith('sha512-') || tok.startsWith('sha256-') || tok.startsWith('sha1-')) continue;
+    if (/^[a-z_\-]+$/.test(tok)) continue;
+    if (!(/[A-Za-z]/.test(tok) && /\d/.test(tok))) continue;
+    if (shannon(tok) < 3.6) continue;
+    out.push(['entropy', m.index, m.index + tok.length]);
+  }
+  return out;
+}
+
+function findSpans(line) {
+  const spans = [];
+  for (const [name, rx, g] of PATTERNS) {
+    rx.lastIndex = 0;
+    for (const m of line.matchAll(rx)) {
+      const ix = m.indices[g];
+      if (ix) spans.push([name, ix[0], ix[1]]);
+    }
+  }
+  for (const m of line.matchAll(CARD_RE)) {
+    const digits = m[0].replace(/\D/g, '');
+    if (digits.length >= 13 && digits.length <= 19 && luhnOk(digits)) spans.push(['card_number', m.index, m.index + m[0].length]);
+  }
+  if (line.includes('integrity') || line.trimStart().startsWith('commit')) return spans;
+  const b = /base64\s*,\s*/.exec(line);
+  if (!b) spans.push(...entropyCandidates(line));
+  else if (!hasImageHead(line.slice(b.index + b[0].length))) spans.push(...entropyCandidates(line));
+  return spans;
+}
+
+const EXTEND_TO_EOL = new Set(['slack_tail', 'anthropic_key', 'openai_key', 'github_token', 'aws_access_key_id',
+  'google_key', 'slack_token', 'stripe_key', 'jwt', 'bearer', 'url_token']);
+
+const median = (a) => { const s = [...a].sort((x, y) => x - y); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; };
+
+// words: [{t, x0, y0, x1, y1}] of ONE text line (already split into UI columns)
+function detectLine(words) {
+  const boxes = [];
+  words = [...words].sort((a, b) => a.x0 - b.x0);
+  const medH = median(words.map((w) => w.y1 - w.y0)) || 1;
+  let text = '';
+  const spansW = [];
+  let prev = null;
+  for (const w of words) {
+    if (text && w.x0 - prev.x1 >= 0.30 * medH) text += ' ';
+    spansW.push([text.length, text.length + w.t.length, w]);
+    text += w.t; prev = w;
+  }
+  for (const [kind, s, e] of findSpans(text)) {
+    const hit = spansW.filter(([ws, we]) => ws < e && we > s);
+    if (!hit.length) continue;
+    const hw = hit.map((h) => h[2]);
+    let x0 = Math.min(...hw.map((w) => w.x0)), y0 = Math.min(...hw.map((w) => w.y0));
+    let x1 = Math.max(...hw.map((w) => w.x1)), y1 = Math.max(...hw.map((w) => w.y1));
+    const first = hw[0], last = hw[hw.length - 1];
+    const [fs, fe] = spansW.find((x) => x[2] === first).slice(0, 2);
+    const [ls, le] = spansW.find((x) => x[2] === last).slice(0, 2);
+    if (hw.length === 1 && (s > fs || e < fe)) {
+      const cw = (first.x1 - first.x0) / Math.max(1, fe - fs);
+      x0 = first.x0 + cw * Math.max(0, s - fs);
+      x1 = first.x0 + cw * Math.min(fe - fs, e - fs);
+    } else {
+      const cwf = (first.x1 - first.x0) / Math.max(1, fe - fs);
+      const cwl = (last.x1 - last.x0) / Math.max(1, le - ls);
+      if (s > fs) x0 = first.x0 + cwf * (s - fs);
+      if (e < le) x1 = last.x0 + cwl * (e - ls);
+    }
+    if (EXTEND_TO_EOL.has(kind)) {
+      const lw = words.filter((w) => w.x0 >= x0 - 1);
+      x1 = Math.max(x1, ...lw.map((w) => w.x1));
+      y0 = Math.min(y0, ...lw.map((w) => w.y0));
+      y1 = Math.max(y1, ...lw.map((w) => w.y1));
+    }
+    if (kind === 'entropy' && (e - s) >= 0.5 * text.length) {
+      x0 = Math.min(...words.map((w) => w.x0));
+      x1 = Math.max(...words.map((w) => w.x1));
+    }
+    boxes.push({ kind, x0: x0 - PAD_X * medH, y0: y0 - PAD_Y * medH, x1: x1 + PAD_X * medH, y1: y1 + PAD_Y * medH });
+  }
+  return boxes;
+}
+
+// words: flat list of {t,x0,y0,x1,y1,line} -> lines split at big gaps (separate UI columns)
+function splitColumns(lines) {
+  const out = [];
+  for (const ws0 of lines) {
+    const ws = [...ws0].sort((a, b) => a.x0 - b.x0);
+    if (!ws.length) continue;
+    const mh = median(ws.map((w) => w.y1 - w.y0)) || 1;
+    let seg = [ws[0]];
+    for (const w of ws.slice(1)) {
+      if (w.x0 - seg[seg.length - 1].x1 > COL_GAP * mh) { out.push(seg); seg = []; }
+      seg.push(w);
+    }
+    out.push(seg);
+  }
+  return out;
+}
+
+function detectFromLines(lines) {
+  const boxes = [];
+  for (const seg of splitColumns(lines)) boxes.push(...detectLine(seg));
+  return boxes;
+}
+
+module.exports = { detectFromLines, detectLine, findSpans, splitColumns, PATTERNS };
