@@ -16,7 +16,7 @@ const area = (b) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
 const inter = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
 const coverage = (g, ps) => Math.min(1, ps.reduce((s, p) => s + inter(g, p), 0) / (area(g) || 1));
 (async () => {
-  const o = await createOcr({ strips: +(process.env.STRIPS || 2), upscale: +(process.env.UPSCALE || 1) });
+  const o = await createOcr({ strips: +(process.env.STRIPS || 2), unsure: +(process.env.UNSURE || 0.15) });
   const imgs = fs.readdirSync(dir).filter((f) => /\.(png|jpg)$/.test(f)).sort();
   let hit = 0, tot = 0, dh = 0, dt = 0, ms = 0; const miss = [];
   for (const n of imgs) {
@@ -30,7 +30,7 @@ const coverage = (g, ps) => Math.min(1, ps.reduce((s, p) => s + inter(g, p), 0) 
       else { dt++; if (cv >= 0.3) dh++; }
     }
   }
-  console.log(`images ${imgs.length}  avg ${(ms / imgs.length).toFixed(0)} ms/img  strips=${process.env.STRIPS || 2} upscale=${process.env.UPSCALE || 1}`);
+  console.log(`images ${imgs.length}  avg ${(ms / imgs.length).toFixed(0)} ms/img  strips=${process.env.STRIPS || 2} unsure=${process.env.UNSURE || 0.15}`);
   console.log(`secrets ${hit}/${tot} = ${(100 * hit / tot).toFixed(0)}%  decoys boxed ${dh}/${dt}`);
   miss.forEach((m) => console.log('  MISS', m));
   await o.close();
