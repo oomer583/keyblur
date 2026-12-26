@@ -7,8 +7,11 @@
  #wrap{flex:1;overflow:hidden;position:relative}
  #stage{position:relative;display:inline-block}
  #img{display:block}
- .eye{position:absolute;border:2px dashed #ffcc00;box-sizing:border-box;cursor:pointer;background:transparent}
- .eye span{position:absolute;right:2px;top:-22px;background:#ffcc00;color:#000;border-radius:4px;padding:1px 6px;font-size:12px}
+ .eye{position:absolute;border:2px solid transparent;box-sizing:border-box;cursor:pointer;background:transparent}
+ .eye:hover{border:2px dashed #ffcc00}
+ .eye.rev{border:2px solid #ffcc00}
+ .eye span{display:none;position:absolute;right:2px;top:-22px;background:#ffcc00;color:#000;border-radius:4px;padding:1px 6px;font-size:12px}
+ .eye:hover span{display:block}
  #msg{flex:1}
  #fog{position:absolute;inset:0;background:rgba(20,20,20,.97);display:flex;align-items:center;justify-content:center;font-size:22px}
 </style>
@@ -21,10 +24,10 @@
  addEventListener('resize',()=>{ if(!$('img').naturalWidth) return; layout(); document.querySelectorAll('.eye').forEach(place); });
  kb.onScanning(()=>{ $('fog').style.display='flex'; $('copy').disabled=true; $('msg').textContent='Taranıyor… panoda şu an sadece "taranıyor" yazısı var'; });
  kb.onReady(({image,regions:r})=>{ regions=r; $('img').src=image; $('fog').style.display='none'; $('copy').disabled=false;
-   $('msg').textContent=r.length? r.length+' bölge kapatıldı. Sarı kutuya tıkla = göster/gizle. Panodaki görüntü her zaman buradakiyle aynı.' : 'Sır bulunamadı. Panoda orijinal ekran var.';
+   $('msg').textContent=r.length? r.length+' bölge kapatıldı. Bölgenin üstüne gel: göz çıkar, tıkla = göster/gizle. Panodaki görüntü her zaman buradakiyle aynı.' : 'Sır bulunamadı. Panoda orijinal ekran var.';
    $('img').onload=()=>{ layout(); document.querySelectorAll('.eye').forEach(e=>e.remove());
      regions.forEach(g=>{ const d=document.createElement('div'); d.className='eye'; d._g=g; place(d); d.innerHTML='<span>👁</span>';
-       d.onclick=async()=>{ $('img').src=await kb.toggle(g.id); d.style.borderStyle=d.style.borderStyle==='solid'?'dashed':'solid'; revealed.has(g.id)?revealed.delete(g.id):revealed.add(g.id); }; $('stage').appendChild(d); }); }; });
+       d.onclick=async()=>{ $('img').src=await kb.toggle(g.id); d.classList.toggle('rev'); revealed.has(g.id)?revealed.delete(g.id):revealed.add(g.id); }; $('stage').appendChild(d); }); }; });
  $('copy').onclick=async()=>{ await kb.save(); kb.close(); }; $('close').onclick=()=>kb.close();
  addEventListener('keydown',async e=>{ if(e.key==='Enter'&&!$('copy').disabled){ await kb.save(); kb.close(); } if(e.key==='Escape') kb.close(); });
 </script>
