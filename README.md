@@ -1,30 +1,70 @@
-# keyblur
+# 🔒 keyblur
 
-Finds secrets (API keys, tokens, passwords, card numbers) in screenshots and blurs them. Runs locally, nothing is uploaded.
+Take a screenshot, and keyblur hides the secrets in it (API keys, tokens, passwords, database URLs) **before** the image reaches your clipboard or your disk. Everything runs on your computer. Nothing is uploaded, and the code has no network access.
 
-**Status: day 1 of a hackathon project. Nothing here is a finished product.**
+**Status: v0.1, the redaction engine works on Windows. It is not a finished product** (see [Known limits](#-known-limits)).
 
-## Where things stand (2026-12-26)
-A first baseline works: local OCR (Tesseract) plus pattern rules, scored on a synthetic test set.
-See `bench/results.txt`. The numbers are optimistic: the rules were tuned on the same set that scores them, and the images are clean, computer-drawn screenshots. Real screenshots have not been tested yet.
+## ✨ What it does
+1. Press **PrintScreen** (backup: **Ctrl+Shift+K**).
+2. keyblur captures the screen itself. The raw screenshot is never written to disk or to the clipboard. While it scans, the clipboard holds only a short placeholder text.
+3. Local OCR reads the screen, rules find the secrets, and a preview opens with every hidden region marked.
+4. **Ctrl+V** pastes the fully redacted image (with a small "Captured by Keyblur" mark). **Save** writes a PNG to `Pictures/keyblur`.
 
-## AI use disclosure
-This project is built with AI assistance (Claude, by Anthropic).
-- **Author (oomer583):** the idea, the requirements, the design decisions, the project direction, the plan and all decisions about what to keep or cut.
-- **Claude wrote** the first versions of `testdata/gen.py` (the synthetic test-image generator) and `bench/bench.py` (the OCR + pattern baseline), working from the author's requirements.
-- All test secrets are fake. See `testdata/README.md`.
+Hover a region and an eye icon appears: click it to show or hide that one region. The clipboard always stays fully hidden, a saved file shows the regions as you left them.
 
-Everything in this repository was created on or after 26 December 2026. Nothing was copied from an earlier project.
+## 🧱 The blur cannot be undone
+A normal blur or pixelation keeps information that tools like Depix and Unredacter can recover. keyblur throws the secret's pixels away and draws **made-up blurred text** that does not depend on the secret at all. The tests check this directly: scrambling the pixels under a block gives a byte-identical result.
 
-Not related to [omsenjalia/keyblur](https://github.com/omsenjalia/keyblur) (a video blur tool).
+## 🚀 Quick start
+Needs Node.js 22 or newer.
 
-## Layout
-- `testdata/` synthetic screenshots with fake secrets, plus `ground_truth.csv` (where every secret and decoy is). `gen.py` regenerates them.
-- `bench/` baseline benchmark: `pip install -r bench/requirements.txt`, install Tesseract, then `python bench/bench.py`.
+```
+git clone https://github.com/oomer583/keyblur
+cd keyblur/app
+npm install
+npx electron .
+```
 
-## Third-party
-- [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) (Apache-2.0)
-- Python: pytesseract, OpenCV, NumPy, Pillow
+Then press PrintScreen. The tray icon has "Capture now" and "Quit".
 
-## License
+## 🔍 What it finds
+Provider keys (GitHub, OpenAI, Anthropic, AWS, Google, Slack, Stripe), JWTs, bearer tokens, private keys, `NAME=value` secrets, "my password is …" and "my secrets are A and B" sentences (also in Turkish), passwords inside database URLs, long random-looking strings, and card numbers. Words around a secret stay readable, for example `my password is` and `GITHUB_TOKEN=`.
+
+It handles dark and light themes, coloured chat bubbles, selected rows, secrets that wrap onto a second line, and small text.
+
+## 📊 How well does it work?
+- Synthetic benchmark (`node app/test/parity.js <folder>`): 82 of 82 secrets covered, 4 of 50 decoys hidden by mistake, about 1.1 s per image on a 2-core sandbox.
+- Leak test (`app/test/redact_test.js`) on real screenshots from one Windows 11 PC (Chrome, WhatsApp Web light and dark at two zoom levels, Telegram, VS Code, Notepad, PowerShell, Discord, plus 125% and 150% scaled copies): no readable piece of any fake secret is left, nothing outside the blocks changes, and the blocks do not depend on the secret.
+
+**Be careful with these numbers:** the detector was tuned on the same images that score it, and every new kind of screen has found new misses so far. Treat the results as "works on the screens we tried", not as a guarantee.
+
+## ⚠️ Known limits
+- Tested only on Windows 11, one PC, screens captured at 1920×1080. macOS and Linux are untested.
+- Full-screen capture only. No region or window selection yet.
+- Plain-letter secrets with no digit or symbol are not detected as such (a password like `correcthorse`).
+- A label is sometimes clipped by a few pixels, for example `GITHUB_TOKE`.
+- Scanning takes a few seconds, longer on busy screens.
+- The detector was built from fake secrets only. It can miss real formats we have not seen.
+- **Always look at the preview before you share an image.**
+
+## 🧪 Tests
+```
+node app/test/parity.js <folder with png files>     # detection benchmark
+FAKES=<file> node app/test/redact_test.js a.png b.png  # leak, independence and reveal tests
+npx electron . --no-sandbox --selftest in.png out.png  # inside app/: Electron end-to-end check
+```
+`KEYBLUR_RAW_DIR=<folder>` saves the raw capture for testing. **Test mode only, use fake secrets.** `KEYBLUR_NO_WATERMARK=1` turns the mark off.
+
+## 🤖 AI use disclosure
+Built with AI assistance (Claude, by Anthropic) for the 12 Days of AI hackathon.
+- **Author (oomer583):** the idea, the requirements, every design decision (local-only, own capture, clipboard always hidden, labels stay visible, non-reversible blur, the "engine is done" test criteria), and all testing on a real PC: he collected the real screenshots, ran every build and reported every miss.
+- **Claude wrote** most of the code in `app/`, `bench/` and `testdata/`, working from the author's requirements and test results.
+- All test secrets are fake. The fake keys in `app/test/redact_test.js` are random fixtures, not real keys.
+
+Everything in this repository was created on or after 26 December 2026. Nothing was copied from an earlier project. Not related to [omsenjalia/keyblur](https://github.com/omsenjalia/keyblur) (a video blur tool).
+
+## 🧩 Built with
+[Electron](https://www.electronjs.org/), [Tesseract.js](https://github.com/naptha/tesseract.js) (Apache-2.0) with the English language data, [sharp](https://sharp.pixelplumbing.com/). The `bench/` baseline uses Python, Tesseract, OpenCV, NumPy and Pillow.
+
+## 📄 License
 To be decided by the author.

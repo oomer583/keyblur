@@ -1,6 +1,6 @@
 {
   "name": "keyblur",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "description": "Local-only tool that finds and blurs secrets in screenshots",
   "license": "UNLICENSED",
