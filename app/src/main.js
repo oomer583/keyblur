@@ -26,7 +26,11 @@ async function captureScreen() {
 
 // Scan a raw PNG buffer; resolves with {regions, out}. Used by the hotkey and by the self-test.
 async function scan(raw) {
-  const regions = mergeBoxes(detectFromLines(await ocr.ocr(raw)));
+  const lines = await ocr.ocr(raw);
+  const regions = mergeBoxes(detectFromLines(lines));
+  if (process.env.KEYBLUR_DUMP) { // debug only: what OCR read and which regions were chosen (contains the screen TEXT - use fake secrets)
+    try { fs.writeFileSync(path.join(os.homedir(), 'keyblur-dump.json'), JSON.stringify({ lines, regions }, null, 1)); } catch (e) { console.error(e); }
+  }
   const revealed = new Set();
   const out = await redact(raw, regions, revealed);
   return { regions, revealed, out };
