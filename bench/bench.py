@@ -23,6 +23,7 @@ import cv2
 import numpy as np
 import pytesseract
 
+COL_GAP = 3.0
 PAD_X = float(os.environ.get("PAD_X", "0.9"))
 PAD_Y = float(os.environ.get("PAD_Y", "0.35"))
 THRESH = float(os.environ.get("THRESH", "0.5"))
@@ -57,13 +58,15 @@ PATTERNS = [
     ("github_token", re.compile(r"gh[pousr]_[A-Za-z0-9/|!]{30,}"), 0),
     ("aws_access_key_id", re.compile(r"AKIA[0-9A-Z]{16}"), 0),
     ("google_key", re.compile(r"AIza[0-9A-Za-z_\- ]{30,}"), 0),
-    ("slack_token", re.compile(r"xox[baprs]-[0-9A-Za-z\- ]{20,}"), 0),
+    ("slack_token", re.compile(r"xox[baprs]-\s*\d{8,}[0-9A-Za-z\- ]*"), 0),
+    ("slack_tail", re.compile(r"\d{9,}\s*-\s*[A-Za-z0-9]{20,}"), 0),
     ("stripe_key", re.compile(r"sk_(?:test|live)_[0-9a-zA-Z]{16,}"), 0),
     ("jwt", re.compile(r"eyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]{5,}"), 0),
     ("bearer", re.compile(r"[Bb]earer\s+([A-Za-z0-9._\-]{20,})"), 1),
     ("private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), 0),
-    ("db_password", re.compile(r":\s*/\s*/\s*[^:/\s]+:\s*([^@\s]{4,})@"), 1),
+    ("db_password", re.compile(r":\s*/\s*/\s*[^:/\s]+:\s*([^@\s]{4,})\s*@"), 1),
     ("url_token", re.compile(r"[?&](?:token|access_token|api_key|key|secret|code)=([A-Za-z0-9._\-]{8,})"), 1),
+    ("said_password", re.compile(r"(?i)\b(?:password|passwd|passcode|pwd)\s+(?:is|was)\s*[:=]?\s*[\"']?([^\s\"',;]{6,})"), 1),
     ("kv_secret", re.compile(r"(?i)(?:password|passwd|pass|secret|token|api[_-]?key)\s*[:=]\s*[\"']?([^\s\"']{6,})"), 1),
 ]
 CARD_RE = re.compile(r"(?<![\d])(?:\d[ \-]?){13,19}(?![\d])")
@@ -154,10 +157,21 @@ def ocr_lines(path):
         key = (data["block_num"][i], data["par_num"][i], data["line_num"][i])
         x, y, w, h = data["left"][i], data["top"][i], data["width"][i], data["height"][i]
         lines[key].append((txt, x / UPSCALE, y / UPSCALE, (x + w) / UPSCALE, (y + h) / UPSCALE))
-    return list(lines.values())
+    out = []
+    for ws in lines.values():  # split a text line into separate UI columns at very large gaps
+        ws = sorted(ws, key=lambda w: w[1])
+        mh = float(np.median([w[4] - w[2] for w in ws])) or 1.0
+        seg = [ws[0]]
+        for w in ws[1:]:
+            if w[1] - seg[-1][3] > COL_GAP * mh:
+                out.append(seg)
+                seg = []
+            seg.append(w)
+        out.append(seg)
+    return out
 
 
-EXTEND_TO_EOL = {"anthropic_key", "openai_key", "github_token", "aws_access_key_id", "google_key",
+EXTEND_TO_EOL = {"slack_tail", "anthropic_key", "openai_key", "github_token", "aws_access_key_id", "google_key",
                  "slack_token", "stripe_key", "jwt", "bearer", "url_token"}
 
 

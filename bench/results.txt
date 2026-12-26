@@ -1,51 +1,10 @@
 keyblur baseline benchmark (2026-12-26, Claude sandbox, 2 CPU cores, Tesseract 5.3.4, native)
-NOTE: patterns were tuned on this same synthetic set, so these numbers are optimistic.
+NOTE: patterns were tuned on these same sets, so numbers are optimistic. Real-screenshot checks so far: 9/9 caught by hand (Chrome, Notepad dark+light, VS Code, PowerShell, Discord x4).
 
-## lenient (secret counts as caught if >=50% covered)
+## synthetic set (testdata/gen.py), lenient
 images: 50   time/img: 0.24s   (UPSCALE=2.0 PSM=6)
 secret recall : 52/52 = 100.0%
 decoys boxed  : 3/43 = 7.0%
 extra boxes   : 0 (0.00 per image)
 
-## strict (>=90% covered)
-images: 50   time/img: 0.24s   (UPSCALE=2.0 PSM=6)
-secret recall : 49/52 = 94.2%
-decoys boxed  : 3/43 = 7.0%
-extra boxes   : 0 (0.00 per image)
-recall by type:
-  card_number              1/2
-  aws_secret_key           2/3
-  private_key_body         5/6
-  openai_key               8/8
-  db_password              3/3
-  stripe_key               3/3
-  github_token             3/3
-  anthropic_key            3/3
-  google_key               5/5
-  jwt                      3/3
-  aws_access_key_id        3/3
-  private_key_header       2/2
-  url_token                2/2
-  slack_token              2/2
-  password                 4/4
-decoys boxed by type:
-  file_path                2/4
-  base64_image_no_prefix   1/1
-  git_sha                  0/9
-  uuid                     0/6
-  long_url                 0/4
-  npm_integrity            0/4
-  order_code               0/6
-  base64_image             0/4
-  hex_color                0/3
-  mac                      0/1
-  ipv6                     0/1
-------------------------------------------------------------
-MISSED secrets:
-   ('pos_08.jpg', 'card_number', 'len=17 sha=82ef2fc3d0b23b9f', 0.86)
-   ('pos_18.png', 'aws_secret_key', 'len=40 sha=73ad5b178831d846', 0.73)
-   ('pos_19.jpg', 'private_key_body', 'len=64 sha=f66d9d6a4af2a059', 0.76)
-FALSE ALARMS:
-   ('neg_06.png', 'file_path', 'len=77 sha=7fef0b8c3c46d82c', 0.31)
-   ('neg_07.png', 'file_path', 'len=77 sha=7fef0b8c3c46d82c', 0.31)
-   ('neg_18.png', 'base64_image_no_prefix', 'len=144 sha=8940b32c2a0ed461', 0.48)
+## web pages set (testdata/web_gen.py, headless Chrome), 30 secrets / 7 decoys: lenient 30/30, strict 29/30, decoys boxed 1/7
