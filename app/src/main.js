@@ -40,6 +40,7 @@ function showPreview() {
   preview.on('closed', () => { preview = null; });
 }
 
+const safe = () => onHotkey().catch((e) => { console.error("keyblur HATA:", e); try { clipboard.writeText(""); } catch {} });
 async function onHotkey() {
   if (preview && !preview.isDestroyed()) preview.hide(); // never capture our own window
   await new Promise((r) => setTimeout(r, 150));
@@ -55,7 +56,7 @@ async function onHotkey() {
   const t0 = Date.now();
   const r = await scan(raw);
   job = { raw, regions: r.regions, revealed: r.revealed, out: r.out, ready: true };
-  clipboard.writeImage(nativeImage.createFromBuffer(r.out));
+  clipboard.write({ image: nativeImage.createFromBuffer(r.out) });
   new Notification({ title: 'keyblur', body: `✓ hazır (${((Date.now() - t0) / 1000).toFixed(1)} sn) – panoda bulanık hâli var` }).show();
   send('ready', { image: 'data:image/png;base64,' + r.out.toString('base64'), regions: r.regions.map(({ id, x0, y0, x1, y1 }) => ({ id, x0, y0, x1, y1 })) });
 }
@@ -64,7 +65,7 @@ ipcMain.handle('toggle', async (_e, id) => {
   if (!job || !job.ready) return null;
   job.revealed.has(id) ? job.revealed.delete(id) : job.revealed.add(id);
   job.out = await redact(job.raw, job.regions, job.revealed);
-  clipboard.writeImage(nativeImage.createFromBuffer(job.out)); // clipboard always matches what the preview shows
+  clipboard.write({ image: nativeImage.createFromBuffer(job.out) }); // clipboard always matches what the preview shows
   return 'data:image/png;base64,' + job.out.toString('base64');
 });
 ipcMain.handle('save', async () => {
@@ -86,11 +87,11 @@ app.whenReady().then(async () => {
     console.log(`SELFTEST ok regions=${r.regions.length} ms=${Date.now() - t} electron=${process.versions.electron}`);
     await ocr.close(); app.quit(); return;
   }
-  const ok = globalShortcut.register('PrintScreen', onHotkey);
-  globalShortcut.register('CommandOrControl+Shift+K', onHotkey); // backup if Windows keeps PrintScreen for Snipping Tool
+  const ok = globalShortcut.register('PrintScreen', safe);
+  globalShortcut.register('CommandOrControl+Shift+K', safe); // backup if Windows keeps PrintScreen for Snipping Tool
   tray = new Tray(nativeImage.createEmpty());
   tray.setToolTip('keyblur');
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Şimdi çek (PrintScreen / Ctrl+Shift+K)', click: onHotkey }, { label: 'Çık', click: () => app.quit() }]));
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Şimdi çek (PrintScreen / Ctrl+Shift+K)', click: safe }, { label: 'Çık', click: () => app.quit() }]));
   console.log('keyblur ready. PrintScreen registered:', ok);
 });
 app.on('window-all-closed', (e) => e.preventDefault()); // live in the tray
