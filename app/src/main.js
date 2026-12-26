@@ -1,0 +1,97 @@
+'use strict';
+// keyblur main process: global hotkey -> capture the screen -> scan locally -> auto-copy the REDACTED image.
+// The raw screenshot is never written to disk or to the clipboard. All work is local, nothing uses the network.
+const { app, BrowserWindow, globalShortcut, desktopCapturer, screen, clipboard, nativeImage, ipcMain, Tray, Menu, Notification } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { createOcr } = require('./ocr');
+const { detectFromLines } = require('./detect');
+const { redact, mergeBoxes } = require('./redact');
+
+const PLACEHOLDER = 'keyblur: taranıyor… (scanning, the image is not ready yet)';
+let ocr = null, tray = null, preview = null;
+let job = null; // { raw: Buffer, regions, revealed:Set, out:Buffer }
+
+const outDir = () => { const d = path.join(app.getPath('pictures'), 'keyblur'); fs.mkdirSync(d, { recursive: true }); return d; };
+const stamp = () => { const n = new Date(), p = (x) => String(x).padStart(2, '0'); return `${n.getFullYear()}-${p(n.getMonth() + 1)}-${p(n.getDate())} ${p(n.getHours())}-${p(n.getMinutes())}-${p(n.getSeconds())}`; };
+
+async function captureScreen() {
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const size = { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) };
+  const srcs = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
+  const src = srcs.find((s) => String(s.display_id) === String(d.id)) || srcs[0];
+  return src.thumbnail.toPNG();
+}
+
+// Scan a raw PNG buffer; resolves with {regions, out}. Used by the hotkey and by the self-test.
+async function scan(raw) {
+  const regions = mergeBoxes(detectFromLines(await ocr.ocr(raw)));
+  const revealed = new Set();
+  const out = await redact(raw, regions, revealed);
+  return { regions, revealed, out };
+}
+
+function showPreview() {
+  if (preview && !preview.isDestroyed()) { preview.focus(); return; }
+  preview = new BrowserWindow({ width: 1100, height: 720, title: 'keyblur', webPreferences: { preload: path.join(__dirname, 'ui', 'preload.js'), contextIsolation: true, sandbox: false } });
+  preview.setMenuBarVisibility(false);
+  preview.loadFile(path.join(__dirname, 'ui', 'preview.html'));
+  preview.on('closed', () => { preview = null; });
+}
+
+async function onHotkey() {
+  if (preview && !preview.isDestroyed()) preview.hide(); // never capture our own window
+  await new Promise((r) => setTimeout(r, 150));
+  let raw;
+  try { raw = await captureScreen(); } catch (e) { new Notification({ title: 'keyblur', body: 'Ekran yakalanamadı: ' + e.message }).show(); return; }
+  clipboard.writeText(PLACEHOLDER); // a paste before the scan ends gives this text, never the raw screenshot
+  job = { raw, regions: [], revealed: new Set(), out: null, ready: false };
+  showPreview();
+  preview.show();
+  const send = (ch, ...a) => { if (preview && !preview.isDestroyed()) preview.webContents.send(ch, ...a); };
+  preview.webContents.once('did-finish-load', () => send('scanning'));
+  send('scanning');
+  const t0 = Date.now();
+  const r = await scan(raw);
+  job = { raw, regions: r.regions, revealed: r.revealed, out: r.out, ready: true };
+  clipboard.writeImage(nativeImage.createFromBuffer(r.out));
+  new Notification({ title: 'keyblur', body: `✓ hazır (${((Date.now() - t0) / 1000).toFixed(1)} sn) – panoda bulanık hâli var` }).show();
+  send('ready', { image: 'data:image/png;base64,' + r.out.toString('base64'), regions: r.regions.map(({ id, x0, y0, x1, y1 }) => ({ id, x0, y0, x1, y1 })) });
+}
+
+ipcMain.handle('toggle', async (_e, id) => {
+  if (!job || !job.ready) return null;
+  job.revealed.has(id) ? job.revealed.delete(id) : job.revealed.add(id);
+  job.out = await redact(job.raw, job.regions, job.revealed);
+  clipboard.writeImage(nativeImage.createFromBuffer(job.out)); // clipboard always matches what the preview shows
+  return 'data:image/png;base64,' + job.out.toString('base64');
+});
+ipcMain.handle('save', async () => {
+  if (!job || !job.ready) return null;
+  const f = path.join(outDir(), stamp() + '.png');
+  fs.writeFileSync(f, job.out);
+  return f;
+});
+ipcMain.on('close', () => { if (preview && !preview.isDestroyed()) preview.close(); job = null; });
+
+app.whenReady().then(async () => {
+  // Self-test without a screen: node_modules/.bin/electron . --selftest <image.png> <out.png>
+  const i = process.argv.indexOf('--selftest');
+  console.log('app ready'); ocr = await createOcr(); console.log('ocr created');
+  if (i > 0) {
+    const t = Date.now();
+    const r = await scan(fs.readFileSync(process.argv[i + 1]));
+    fs.writeFileSync(process.argv[i + 2], r.out);
+    console.log(`SELFTEST ok regions=${r.regions.length} ms=${Date.now() - t} electron=${process.versions.electron}`);
+    await ocr.close(); app.quit(); return;
+  }
+  const ok = globalShortcut.register('PrintScreen', onHotkey);
+  globalShortcut.register('CommandOrControl+Shift+K', onHotkey); // backup if Windows keeps PrintScreen for Snipping Tool
+  tray = new Tray(nativeImage.createEmpty());
+  tray.setToolTip('keyblur');
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Şimdi çek (PrintScreen / Ctrl+Shift+K)', click: onHotkey }, { label: 'Çık', click: () => app.quit() }]));
+  console.log('keyblur ready. PrintScreen registered:', ok);
+});
+app.on('window-all-closed', (e) => e.preventDefault()); // live in the tray
+app.on('will-quit', () => globalShortcut.unregisterAll());

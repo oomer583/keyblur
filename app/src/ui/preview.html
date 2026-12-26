@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>keyblur</title>
+<style>
+ body{margin:0;background:#1b1b1b;color:#eee;font:14px system-ui,sans-serif;display:flex;flex-direction:column;height:100vh}
+ #bar{padding:8px 12px;display:flex;gap:10px;align-items:center;background:#262626}
+ button{background:#3b6ea5;color:#fff;border:0;padding:7px 14px;border-radius:6px;font-size:14px;cursor:pointer}
+ button:disabled{background:#444;color:#888;cursor:not-allowed}
+ #wrap{flex:1;overflow:auto;position:relative}
+ #stage{position:relative;display:inline-block}
+ #img{display:block;max-width:none}
+ .eye{position:absolute;border:2px dashed #ffcc00;box-sizing:border-box;cursor:pointer;background:transparent}
+ .eye span{position:absolute;right:2px;top:-22px;background:#ffcc00;color:#000;border-radius:4px;padding:1px 6px;font-size:12px}
+ #msg{flex:1}
+ #fog{position:absolute;inset:0;background:rgba(20,20,20,.97);display:flex;align-items:center;justify-content:center;font-size:22px}
+</style>
+<div id="bar"><button id="copy" disabled>Kaydet + Kapat (Enter)</button><button id="close">Kapat (Esc)</button><span id="msg">Taranıyor… görüntü hazır olana kadar bulanık</span></div>
+<div id="wrap"><div id="stage"><img id="img"><div id="fog">Taranıyor…</div></div></div>
+<script>
+ const $=(i)=>document.getElementById(i); let regions=[], scale=1, revealed=new Set();
+ kb.onScanning(()=>{ $('fog').style.display='flex'; $('copy').disabled=true; $('msg').textContent='Taranıyor… panoda şu an sadece "taranıyor" yazısı var'; });
+ kb.onReady(({image,regions:r})=>{ regions=r; $('img').src=image; $('fog').style.display='none'; $('copy').disabled=false;
+   $('msg').textContent=r.length? r.length+' bölge kapatıldı. Sarı kutuya tıkla = göster/gizle. Panodaki görüntü her zaman buradakiyle aynı.' : 'Sır bulunamadı. Panoda orijinal ekran var.';
+   $('img').onload=()=>{ document.querySelectorAll('.eye').forEach(e=>e.remove());
+     regions.forEach(g=>{ const d=document.createElement('div'); d.className='eye'; d.style.left=g.x0+'px'; d.style.top=g.y0+'px'; d.style.width=(g.x1-g.x0)+'px'; d.style.height=(g.y1-g.y0)+'px'; d.innerHTML='<span>👁</span>';
+       d.onclick=async()=>{ $('img').src=await kb.toggle(g.id); d.style.borderStyle=d.style.borderStyle==='solid'?'dashed':'solid'; revealed.has(g.id)?revealed.delete(g.id):revealed.add(g.id); }; $('stage').appendChild(d); }); }; });
+ $('copy').onclick=async()=>{ await kb.save(); kb.close(); }; $('close').onclick=()=>kb.close();
+ addEventListener('keydown',async e=>{ if(e.key==='Enter'&&!$('copy').disabled){ await kb.save(); kb.close(); } if(e.key==='Escape') kb.close(); });
+</script>

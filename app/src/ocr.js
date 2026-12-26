@@ -5,11 +5,16 @@ const sharp = require('sharp');
 const { createWorker } = require('tesseract.js');
 
 const LANG_PATH = path.join(path.dirname(require.resolve('@tesseract.js-data/eng/package.json')), '4.0.0');
+// Electron makes tesseract.js treat langPath as a URL, so serve the (gzipped) data through its read-only cache instead.
+const fs = require('fs');
+const CACHE_DIR = path.join(require('os').tmpdir(), 'keyblur-lang');
+fs.mkdirSync(CACHE_DIR, { recursive: true });
+fs.copyFileSync(path.join(LANG_PATH, 'eng.traineddata.gz'), path.join(CACHE_DIR, 'eng.traineddata'));
 
 async function createOcr({ strips = Math.min(6, Math.max(2, require('os').cpus().length - 2)), unsure = 0.15 } = {}) {
   const workers = [];
   for (let i = 0; i < strips; i++) {
-    const w = await createWorker('eng', 1, { langPath: LANG_PATH, gzip: true, cacheMethod: 'none' });
+    const w = await createWorker('eng', 1, { cachePath: CACHE_DIR, cacheMethod: 'readOnly' });
     await w.setParameters({ tessedit_pageseg_mode: '6' });
     workers.push(w);
   }
