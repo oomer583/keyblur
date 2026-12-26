@@ -9,7 +9,7 @@ const LANG_PATH = path.join(path.dirname(require.resolve('@tesseract.js-data/eng
 async function createOcr({ strips = 2, upscale = 1 } = {}) {
   const workers = [];
   for (let i = 0; i < strips; i++) {
-    const w = await createWorker('eng', 1, { langPath: LANG_PATH, gzip: true });
+    const w = await createWorker('eng', 1, { langPath: LANG_PATH, gzip: true, cacheMethod: 'none' });
     await w.setParameters({ tessedit_pageseg_mode: '6' });
     workers.push(w);
   }
