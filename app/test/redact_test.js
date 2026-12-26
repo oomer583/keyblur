@@ -6,19 +6,18 @@ const { createOcr } = require('../src/ocr');
 const { detectFromLines } = require('../src/detect');
 const { redact, mergeBoxes } = require('../src/redact');
 const fs = require('fs');
-// every fake secret we ever put on screen: if any 6-char piece of one is still readable after redaction, that is a leak
-const SECRETS = [
-  ...fs.readFileSync('/home/claude/fake_keys.txt', 'utf8').split('\n').map((l) => l.split(/[=: ]/).pop()).filter((x) => x.length >= 12 && !/[@\/]/.test(x)),
-  ...[...fs.readFileSync('/home/claude/fake_keys.txt', 'utf8').matchAll(/postgres:\/\/admin:([^@]+)@/g)].map((m) => m[1]),
-  'sk-proj-xqvmj1ixEf6CwcI_SKZ9VSnO0R0mfWU_PoShkBcnuH54rsxa', 'ghp_vPEHI29SwV3vJuKQcth0F0Z6onc5ApzZLOqL',
-  'sk-proj-WHV_TRMNKjg3XHzWg4os_txJ-EmIc_GoC15kNKd_rBNN81kO', 'ghp_YMM8swV7ySVCXnEdo4GrAZegis233cVSphPO', '1yhbjdjRoQWh',
-  'sk-proj-InANq1eSsjJ_m5vb4GBXlWw9iYONymwpea8HIbvp_Xp_Z2Z4', 'AKIAKRSZVWUKLEUWXIL1', '5VKp/h9rP58TVA7bs/sDEiN+OjJnNzlWac6511eN',
-];
-if (process.env.FAKES) for (const l of require('fs').readFileSync(process.env.FAKES, 'utf8').split(/\r?\n/)) if (l.trim().length >= 8) SECRETS.push(l.trim()); // one fake secret per line
+const path = require('path');
+// Fake secrets used in the screenshots are NOT stored here (they look like real keys and confuse people / scanners).
+// known_fakes.json holds only hashes of every 6-character piece of them: if any piece is still readable after redaction, that is a leak.
+// Extra fakes of your own: FAKES=<file with one fake secret per line> (kept outside the repo).
+const crypto = require('crypto');
+const H = (g) => crypto.createHash('sha256').update(g).digest('hex').slice(0, 16);
+const KNOWN = new Set(JSON.parse(fs.readFileSync(path.join(__dirname, 'known_fakes.json'), 'utf8')));
+if (process.env.FAKES) for (const l of fs.readFileSync(process.env.FAKES, 'utf8').split(/\r?\n/)) { const s = l.trim(); if (s.length >= 8) for (let i = 0; i + 6 <= s.length; i++) KNOWN.add(H(s.slice(i, i + 6))); }
 function leaks(text) {
   const t = text.replace(/\s+/g, '');
   const hits = [];
-  for (const s of SECRETS) for (let i = 0; i + 6 <= s.length; i++) if (t.includes(s.slice(i, i + 6))) { hits.push(s.slice(i, i + 6)); break; }
+  for (let i = 0; i + 6 <= t.length; i++) if (KNOWN.has(H(t.slice(i, i + 6)))) { hits.push('piece@' + i); if (hits.length >= 3) break; }
   return hits;
 }
 (async () => {
