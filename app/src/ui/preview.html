@@ -19,6 +19,7 @@
 <div id="wrap"><div id="stage"><img id="img"></div><div id="fog">Taranıyor…</div></div>
 <script>
  const $=(i)=>document.getElementById(i); let regions=[], scale=1, revealed=new Set();
+ function warn(){ const m=$('msg'); if(revealed.size){ m.textContent='⚠ '+revealed.size+' bölge AÇIK: panodaki görüntüde bu yazılar okunuyor!'; m.style.color='#ff6b6b'; } else { m.style.color=''; m.textContent='Tüm bölgeler kapalı. Panodaki görüntü her zaman buradakiyle aynı.'; } }
  function layout(){ const im=$('img'),w=$('wrap'); scale=Math.min(1,w.clientWidth/im.naturalWidth,w.clientHeight/im.naturalHeight); im.style.width=(im.naturalWidth*scale)+'px'; }
  function place(d){ const g=d._g; d.style.left=g.x0*scale+'px'; d.style.top=g.y0*scale+'px'; d.style.width=(g.x1-g.x0)*scale+'px'; d.style.height=(g.y1-g.y0)*scale+'px'; }
  addEventListener('resize',()=>{ if(!$('img').naturalWidth) return; layout(); document.querySelectorAll('.eye').forEach(place); });
@@ -27,7 +28,7 @@
    $('msg').textContent=r.length? r.length+' bölge kapatıldı. Bölgenin üstüne gel: göz çıkar, tıkla = göster/gizle. Panodaki görüntü her zaman buradakiyle aynı.' : 'Sır bulunamadı. Panoda orijinal ekran var.';
    $('img').onload=()=>{ layout(); document.querySelectorAll('.eye').forEach(e=>e.remove());
      regions.forEach(g=>{ const d=document.createElement('div'); d.className='eye'; d._g=g; place(d); d.innerHTML='<span>👁</span>';
-       d.onclick=async()=>{ $('img').src=await kb.toggle(g.id); d.classList.toggle('rev'); revealed.has(g.id)?revealed.delete(g.id):revealed.add(g.id); }; $('stage').appendChild(d); }); }; });
+       d.onclick=async()=>{ $('img').src=await kb.toggle(g.id); d.classList.toggle('rev'); revealed.has(g.id)?revealed.delete(g.id):revealed.add(g.id); warn(); }; $('stage').appendChild(d); }); }; });
  $('copy').onclick=async()=>{ await kb.save(); kb.close(); }; $('close').onclick=()=>kb.close();
  addEventListener('keydown',async e=>{ if(e.key==='Enter'&&!$('copy').disabled){ await kb.save(); kb.close(); } if(e.key==='Escape') kb.close(); });
 </script>
