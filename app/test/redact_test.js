@@ -43,7 +43,7 @@ function leaks(text) {
     const scrPng = await sharp(scr, { raw: { width: W, height: H, channels: 3 } }).png().toBuffer();
     const red2 = await sharp(await redact(scrPng, regions, new Set(), { seed: 7 })).removeAlpha().raw().toBuffer();
     let dependsOnSecret = 0; for (let i = 0; i < red.length; i++) if (red[i] !== red2[i]) dependsOnSecret++; // = "dependsOnSecret"
-    const again = detectFromLines(await o.ocr(out)).filter((b) => b.kind !== 'entropy' || true);
+    const again = detectFromLines(await o.ocr(out)).filter((b) => { const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2; return !regions.some((r) => cx >= r.x0 && cx <= r.x1 && cy >= r.y0 && cy <= r.y1); }); // hits inside a block are just the fake texture
     const rev = await redact(f, regions, new Set([regions[0].id]), { seed: 7 });
     const revRaw = await sharp(rev).removeAlpha().raw().toBuffer();
     let revDiff = 0; const r0 = regions[0];

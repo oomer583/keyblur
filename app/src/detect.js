@@ -4,6 +4,7 @@
 
 const COL_GAP = 3.0;
 const PAD_X = 0.9;
+const PAD_L_LABEL = 0.12;
 const PAD_L = 0.45; // smaller on the left so a "NAME=" label stays readable
 const PAD_Y = 0.45;
 
@@ -162,7 +163,10 @@ function detectLine(words) {
       y0 = Math.min(y0, ...keep.map((w) => w.y0));
       y1 = Math.max(y1, ...keep.map((w) => w.y1));
     }
-    boxes.push({ kind, medH, rx0: x0, rx1: x1, x0: x0 - PAD_L * medH, y0: y0 - PAD_Y * medH, x1: x1 + PAD_X * medH, y1: y1 + PAD_Y * medH });
+    // value right after "NAME=" / "NAME: ": no left padding, so the label (and its "=") stays fully readable
+    const afterLabel = /[=:]\s?$/.test(text.slice(Math.max(0, s - 2), s)) && s > 0;
+    const padL = afterLabel ? PAD_L_LABEL : PAD_L;
+    boxes.push({ kind, medH, afterLabel, rx0: x0, rx1: x1, x0: x0 - padL * medH, y0: y0 - PAD_Y * medH, x1: x1 + PAD_X * medH, y1: y1 + PAD_Y * medH });
   }
   return boxes;
 }
@@ -219,7 +223,8 @@ function growAcrossRow(boxes, allWords) {
       if (!keyLike || curL - w.x1 > 8 * b.medH) break;
       curL = Math.min(curL, w.x0); y0 = Math.min(y0, w.y0); y1 = Math.max(y1, w.y1);
     }
-    b.rx0 = curL; b.x0 = curL - PAD_L * b.medH;
+    const grewLeft = curL < b.rx0;
+    b.rx0 = curL; b.x0 = curL - (b.afterLabel && !grewLeft ? PAD_L_LABEL : PAD_L) * b.medH;
     b.rx1 = cur; b.x1 = cur + PAD_X * b.medH; b.y0 = y0 - PAD_Y * b.medH; b.y1 = y1 + PAD_Y * b.medH;
   }
 }
