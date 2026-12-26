@@ -50,6 +50,9 @@ async function onHotkey() {
   await new Promise((r) => setTimeout(r, 150));
   let raw;
   try { raw = await captureScreen(); } catch (e) { new Notification({ title: 'keyblur', body: 'Ekran yakalanamadı: ' + e.message }).show(); return; }
+  if (process.env.KEYBLUR_RAW_DIR) { // TEST MODE ONLY: keep the raw capture so the detector can be evaluated offline (use FAKE secrets only)
+    try { fs.mkdirSync(process.env.KEYBLUR_RAW_DIR, { recursive: true }); fs.writeFileSync(path.join(process.env.KEYBLUR_RAW_DIR, 'raw-' + stamp() + '.png'), raw); } catch (e) { console.error(e); }
+  }
   clipboard.writeText(PLACEHOLDER); // a paste before the scan ends gives this text, never the raw screenshot
   job = { raw, regions: [], revealed: new Set(), out: null, ready: false };
   showPreview();

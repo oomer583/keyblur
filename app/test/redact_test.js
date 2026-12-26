@@ -14,6 +14,7 @@ const SECRETS = [
   'sk-proj-WHV_TRMNKjg3XHzWg4os_txJ-EmIc_GoC15kNKd_rBNN81kO', 'ghp_YMM8swV7ySVCXnEdo4GrAZegis233cVSphPO', '1yhbjdjRoQWh',
   'sk-proj-InANq1eSsjJ_m5vb4GBXlWw9iYONymwpea8HIbvp_Xp_Z2Z4', 'AKIAKRSZVWUKLEUWXIL1', '5VKp/h9rP58TVA7bs/sDEiN+OjJnNzlWac6511eN',
 ];
+if (process.env.FAKES) for (const l of require('fs').readFileSync(process.env.FAKES, 'utf8').split(/\r?\n/)) if (l.trim().length >= 8) SECRETS.push(l.trim()); // one fake secret per line
 function leaks(text) {
   const t = text.replace(/\s+/g, '');
   const hits = [];
