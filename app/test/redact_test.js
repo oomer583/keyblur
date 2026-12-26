@@ -34,11 +34,13 @@ function leaks(text) {
     const red = await sharp(out).removeAlpha().raw().toBuffer();
     const inside = new Uint8Array(W * H);
     for (const r of regions) for (let y = Math.max(0, Math.floor(r.y0)); y < Math.min(H, Math.ceil(r.y1)); y++) for (let x = Math.max(0, Math.floor(r.x0)); x < Math.min(W, Math.ceil(r.x1)); x++) inside[y * W + x] = 1;
+    const near = new Uint8Array(W * H); // soft halo ring (5 px) around blocks may change
+    for (const r of regions) for (let y = Math.max(0, Math.floor(r.y0) - 5); y < Math.min(H, Math.ceil(r.y1) + 5); y++) for (let x = Math.max(0, Math.floor(r.x0) - 5); x < Math.min(W, Math.ceil(r.x1) + 5); x++) near[y * W + x] = 1;
     let changedOutside = 0, nonSolidInside = 0;
     for (let i = 0; i < W * H; i++) {
       const p = i * 3;
       if (inside[i]) { if (red[p] !== 31 || red[p + 1] !== 31 || red[p + 2] !== 31) nonSolidInside++; }
-      else if (red[p] !== src[p] || red[p + 1] !== src[p + 1] || red[p + 2] !== src[p + 2]) changedOutside++;
+      else if (!near[i] && (red[p] !== src[p] || red[p + 1] !== src[p + 1] || red[p + 2] !== src[p + 2])) changedOutside++;
     }
     const again = detectFromLines(await o.ocr(out)).filter((b) => b.kind !== 'entropy' || true);
     const rev = await redact(f, regions, new Set([regions[0].id]));

@@ -5,6 +5,7 @@
 const sharp = require('sharp');
 
 const FILL = { r: 31, g: 31, b: 31 };
+const HALO = 5; // px of soft edge outside the block
 
 // Merge boxes that overlap or touch so each secret gets one block; give every region a stable id.
 function mergeBoxes(boxes, gap = 2) {
@@ -39,6 +40,23 @@ async function redact(input, regions, revealed = new Set()) {
       for (let x = x0; x < x1; x++) {
         const p = (y * W + x) * 3;
         base[p] = FILL.r; base[p + 1] = FILL.g; base[p + 2] = FILL.b;
+      }
+    }
+  }
+  // Soft look: a faint dark halo OUTSIDE each block (never inside it, so nothing is hidden or revealed by it).
+  const done = new Uint8Array(W * H);
+  const live = regions.filter((r) => !revealed.has(r.id));
+  for (const r of regions) for (let y = Math.max(0, Math.floor(r.y0)); y < Math.min(H, Math.ceil(r.y1)); y++) for (let x = Math.max(0, Math.floor(r.x0)); x < Math.min(W, Math.ceil(r.x1)); x++) done[y * W + x] = 1;
+  for (const r of live) {
+    const x0 = Math.floor(r.x0), y0 = Math.floor(r.y0), x1 = Math.ceil(r.x1), y1 = Math.ceil(r.y1);
+    for (let y = Math.max(0, y0 - HALO); y < Math.min(H, y1 + HALO); y++) {
+      for (let x = Math.max(0, x0 - HALO); x < Math.min(W, x1 + HALO); x++) {
+        if (done[y * W + x]) continue;
+        const dx = Math.max(x0 - x, 0, x - x1 + 1), dy = Math.max(y0 - y, 0, y - y1 + 1);
+        const a = 0.55 * (1 - Math.hypot(dx, dy) / HALO);
+        if (a <= 0) continue;
+        const p = (y * W + x) * 3;
+        base[p] = base[p] * (1 - a) + FILL.r * a; base[p + 1] = base[p + 1] * (1 - a) + FILL.g * a; base[p + 2] = base[p + 2] * (1 - a) + FILL.b * a;
       }
     }
   }

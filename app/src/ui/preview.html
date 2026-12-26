@@ -16,7 +16,7 @@
  #fog{position:absolute;inset:0;background:rgba(20,20,20,.97);display:flex;align-items:center;justify-content:center;font-size:22px}
 </style>
 <div id="bar"><button id="copy" disabled>Kaydet + Kapat (Enter)</button><button id="close">Kapat (Esc)</button><span id="msg">Taranıyor… görüntü hazır olana kadar bulanık</span></div>
-<div id="wrap"><div id="stage"><img id="img"><div id="fog">Taranıyor…</div></div></div>
+<div id="wrap"><div id="stage"><img id="img"></div><div id="fog">Taranıyor…</div></div>
 <script>
  const $=(i)=>document.getElementById(i); let regions=[], scale=1, revealed=new Set();
  function layout(){ const im=$('img'),w=$('wrap'); scale=Math.min(1,w.clientWidth/im.naturalWidth,w.clientHeight/im.naturalHeight); im.style.width=(im.naturalWidth*scale)+'px'; }
