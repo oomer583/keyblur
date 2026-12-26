@@ -30,28 +30,29 @@ function leaks(text) {
     withBoxes++;
     const orig = await sharp(f).removeAlpha().raw().toBuffer({ resolveWithObject: true });
     const W = orig.info.width, H = orig.info.height, src = orig.data;
-    const out = await redact(f, regions);
+    const out = await redact(f, regions, new Set(), { seed: 7 });
     const red = await sharp(out).removeAlpha().raw().toBuffer();
     const inside = new Uint8Array(W * H);
     for (const r of regions) for (let y = Math.max(0, Math.floor(r.y0)); y < Math.min(H, Math.ceil(r.y1)); y++) for (let x = Math.max(0, Math.floor(r.x0)); x < Math.min(W, Math.ceil(r.x1)); x++) inside[y * W + x] = 1;
-    const near = new Uint8Array(W * H); // soft halo ring (5 px) around blocks may change
-    for (const r of regions) for (let y = Math.max(0, Math.floor(r.y0) - 5); y < Math.min(H, Math.ceil(r.y1) + 5); y++) for (let x = Math.max(0, Math.floor(r.x0) - 5); x < Math.min(W, Math.ceil(r.x1) + 5); x++) near[y * W + x] = 1;
-    let changedOutside = 0, nonSolidInside = 0;
-    for (let i = 0; i < W * H; i++) {
-      const p = i * 3;
-      if (inside[i]) { if (red[p] !== 31 || red[p + 1] !== 31 || red[p + 2] !== 31) nonSolidInside++; }
-      else if (!near[i] && (red[p] !== src[p] || red[p + 1] !== src[p + 1] || red[p + 2] !== src[p + 2])) changedOutside++;
-    }
+    // (a) pixels outside the blocks are untouched
+    let changedOutside = 0;
+    for (let i = 0; i < W * H; i++) { if (inside[i]) continue; const p = i * 3; if (red[p] !== src[p] || red[p + 1] !== src[p + 1] || red[p + 2] !== src[p + 2]) changedOutside++; }
+    // (b) blocks must NOT depend on the secret: scramble every pixel inside the blocks, redact again with the same seed -> identical output
+    const scr = Buffer.from(src);
+    for (let i = 0; i < W * H; i++) if (inside[i]) { scr[i * 3] = (i * 37) & 255; scr[i * 3 + 1] = (i * 91) & 255; scr[i * 3 + 2] = (i * 53) & 255; }
+    const scrPng = await sharp(scr, { raw: { width: W, height: H, channels: 3 } }).png().toBuffer();
+    const red2 = await sharp(await redact(scrPng, regions, new Set(), { seed: 7 })).removeAlpha().raw().toBuffer();
+    let dependsOnSecret = 0; for (let i = 0; i < red.length; i++) if (red[i] !== red2[i]) dependsOnSecret++; // = "dependsOnSecret"
     const again = detectFromLines(await o.ocr(out)).filter((b) => b.kind !== 'entropy' || true);
-    const rev = await redact(f, regions, new Set([regions[0].id]));
+    const rev = await redact(f, regions, new Set([regions[0].id]), { seed: 7 });
     const revRaw = await sharp(rev).removeAlpha().raw().toBuffer();
     let revDiff = 0; const r0 = regions[0];
     for (let y = Math.max(0, Math.floor(r0.y0)); y < Math.min(H, Math.ceil(r0.y1)); y++) for (let x = Math.max(0, Math.floor(r0.x0)); x < Math.min(W, Math.ceil(r0.x1)); x++) { const p = (y * W + x) * 3; if (regions.some((q) => q.id !== r0.id && x >= Math.floor(q.x0) && x < Math.ceil(q.x1) && y >= Math.floor(q.y0) && y < Math.ceil(q.y1))) continue; if (revRaw[p] !== src[p] || revRaw[p + 1] !== src[p + 1] || revRaw[p + 2] !== src[p + 2]) revDiff++; }
     const leaked = leaks((await o.ocr(out)).map((l) => l.map((w) => w.t).join('')).join(' '));
-    const ok = leaked.length === 0 && changedOutside === 0 && nonSolidInside === 0 && revDiff === 0 && again.length === 0;
+    const ok = leaked.length === 0 && changedOutside === 0 && dependsOnSecret === 0 && revDiff === 0 && again.length === 0;
     if (!ok) bad++;
     residual += again.length;
-    console.log((ok ? 'OK  ' : 'FAIL'), f.split('/').pop().padEnd(34), 'regions', regions.length, 'changedOutside', changedOutside, 'nonSolidInside', nonSolidInside, 'revealedDiff', revDiff, 'detectionsOnRedacted', again.length, 'LEAKED-PIECES', leaked.join('|') || 'none');
+    console.log((ok ? 'OK  ' : 'FAIL'), f.split('/').pop().padEnd(34), 'regions', regions.length, 'changedOutside', changedOutside, 'dependsOnSecret', dependsOnSecret, 'revealedDiff', revDiff, 'detectionsOnRedacted', again.length, 'LEAKED-PIECES', leaked.join('|') || 'none');
   }
   console.log(`images with boxes ${withBoxes}, failures ${bad}, residual detections ${residual}`);
   await o.close();

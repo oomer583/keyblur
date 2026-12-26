@@ -1,11 +1,8 @@
 'use strict';
-// Redaction: paints SOLID opaque blocks over detected boxes and returns a flattened PNG.
-// The original pixels under a block are replaced, never overlaid, so nothing can be recovered from the output.
-// (No soft blur / light pixelation on purpose: those can be partly reversed.)
+// Redaction: replaces detected boxes and returns a flattened PNG. Original pixels are replaced, never overlaid.
 const sharp = require('sharp');
 
 const FILL = { r: 31, g: 31, b: 31 };
-const HALO = 5; // px of soft edge outside the block
 
 // Merge boxes that overlap or touch so each secret gets one block; give every region a stable id.
 function mergeBoxes(boxes, gap = 2) {
@@ -27,38 +24,50 @@ function mergeBoxes(boxes, gap = 2) {
   return out.map((b, id) => ({ id, ...b })).sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0).map((b, id) => ({ ...b, id }));
 }
 
+// Secure blur: the secret's pixels are THROWN AWAY and replaced with synthetic fake "text" that is independent of the
+// secret (random bars in a colour taken from the background OUTSIDE the block), then softly blurred for a natural look.
+// Because the result is not computed from the secret pixels, no deblurring/unpixelation tool can recover anything
+// (blur/pixelation of the real pixels is reversible: Depix, Unredacter). Only the block's size (= secret length) remains.
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
 // regions: [{id,x0,y0,x1,y1}]. revealed: Set of ids that stay readable (user clicked the eye icon).
-async function redact(input, regions, revealed = new Set()) {
+// opts.mode: 'blur' (default, secure blur) or 'solid' (opaque dark block). opts.seed makes the fake texture deterministic (tests).
+async function redact(input, regions, revealed = new Set(), opts = {}) {
   const meta = await sharp(input).metadata();
   const W = meta.width, H = meta.height;
   const base = await sharp(input).removeAlpha().raw().toBuffer(); // rgb, 3 channels
-  for (const r of regions) {
-    if (revealed.has(r.id)) continue;
-    const x0 = Math.max(0, Math.floor(r.x0)), y0 = Math.max(0, Math.floor(r.y0));
-    const x1 = Math.min(W, Math.ceil(r.x1)), y1 = Math.min(H, Math.ceil(r.y1));
-    for (let y = y0; y < y1; y++) {
-      for (let x = x0; x < x1; x++) {
-        const p = (y * W + x) * 3;
-        base[p] = FILL.r; base[p + 1] = FILL.g; base[p + 2] = FILL.b;
-      }
-    }
-  }
-  // Soft look: a faint dark halo OUTSIDE each block (never inside it, so nothing is hidden or revealed by it).
-  const done = new Uint8Array(W * H);
   const live = regions.filter((r) => !revealed.has(r.id));
-  for (const r of regions) for (let y = Math.max(0, Math.floor(r.y0)); y < Math.min(H, Math.ceil(r.y1)); y++) for (let x = Math.max(0, Math.floor(r.x0)); x < Math.min(W, Math.ceil(r.x1)); x++) done[y * W + x] = 1;
+  const rect = (r) => [Math.max(0, Math.floor(r.x0)), Math.max(0, Math.floor(r.y0)), Math.min(W, Math.ceil(r.x1)), Math.min(H, Math.ceil(r.y1))];
+  const inAny = new Uint8Array(W * H); // every region (revealed too): their original pixels never feed another block's colour
+  for (const r of regions) { const [x0, y0, x1, y1] = rect(r); for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) inAny[y * W + x] = 1; }
+  const rand = rng(opts.seed !== undefined ? opts.seed : require('crypto').randomBytes(4).readUInt32LE(0));
+  const jobs = [];
   for (const r of live) {
-    const x0 = Math.floor(r.x0), y0 = Math.floor(r.y0), x1 = Math.ceil(r.x1), y1 = Math.ceil(r.y1);
-    for (let y = Math.max(0, y0 - HALO); y < Math.min(H, y1 + HALO); y++) {
-      for (let x = Math.max(0, x0 - HALO); x < Math.min(W, x1 + HALO); x++) {
-        if (done[y * W + x]) continue;
-        const dx = Math.max(x0 - x, 0, x - x1 + 1), dy = Math.max(y0 - y, 0, y - y1 + 1);
-        const a = 0.55 * (1 - Math.hypot(dx, dy) / HALO);
-        if (a <= 0) continue;
-        const p = (y * W + x) * 3;
-        base[p] = base[p] * (1 - a) + FILL.r * a; base[p + 1] = base[p + 1] * (1 - a) + FILL.g * a; base[p + 2] = base[p + 2] * (1 - a) + FILL.b * a;
-      }
+    const [x0, y0, x1, y1] = rect(r), w = x1 - x0, h = y1 - y0;
+    if (w < 1 || h < 1) continue;
+    let sr = 0, sg = 0, sb = 0, n = 0; // background colour from a ring just OUTSIDE the block
+    for (let y = Math.max(0, y0 - 3); y < Math.min(H, y1 + 3); y++) for (let x = Math.max(0, x0 - 3); x < Math.min(W, x1 + 3); x++) {
+      if (inAny[y * W + x]) continue; const p = (y * W + x) * 3; sr += base[p]; sg += base[p + 1]; sb += base[p + 2]; n++;
     }
+    const bg = n ? [sr / n, sg / n, sb / n] : [31, 31, 31];
+    jobs.push({ x0, y0, w, h, bg });
+  }
+  for (const j of jobs) {
+    const { x0, y0, w, h, bg } = j;
+    const lum = 0.3 * bg[0] + 0.59 * bg[1] + 0.11 * bg[2];
+    const fg = bg.map((c) => Math.max(0, Math.min(255, c + (lum < 128 ? 85 : -85))));
+    if (opts.mode === 'solid') { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) { const p = (y * W + x) * 3; base[p] = 31; base[p + 1] = 31; base[p + 2] = 31; } continue; }
+    const tex = Buffer.alloc(w * h * 3);
+    for (let i = 0; i < w * h; i++) { tex[i * 3] = bg[0]; tex[i * 3 + 1] = bg[1]; tex[i * 3 + 2] = bg[2]; }
+    const cw = Math.max(3, h * 0.42); // fake "letters"
+    for (let x = 2; x < w - 2; x += cw) {
+      if (rand() < 0.15) continue;
+      const bh = h * (0.3 + 0.35 * rand()), top = Math.floor(h * 0.5 - bh * (0.4 + 0.2 * rand())), bw = Math.max(2, cw * (0.45 + 0.35 * rand()));
+      const col = fg.map((c) => c + (rand() - 0.5) * 20);
+      for (let y = Math.max(0, top); y < Math.min(h, top + bh); y++) for (let xx = Math.floor(x); xx < Math.min(w, x + bw); xx++) { const p = (y * w + xx) * 3; tex[p] = col[0]; tex[p + 1] = col[1]; tex[p + 2] = col[2]; }
+    }
+    const blurred = await sharp(tex, { raw: { width: w, height: h, channels: 3 } }).blur(Math.max(1.5, h * 0.16)).raw().toBuffer();
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const q = (y * w + x) * 3, p = ((y0 + y) * W + x0 + x) * 3; base[p] = blurred[q]; base[p + 1] = blurred[q + 1]; base[p + 2] = blurred[q + 2]; }
   }
   return sharp(base, { raw: { width: W, height: H, channels: 3 } }).png().toBuffer();
 }
