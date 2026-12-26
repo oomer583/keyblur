@@ -15,16 +15,16 @@
  #msg{flex:1}
  #fog{position:absolute;inset:0;background:rgba(20,20,20,.97);display:flex;align-items:center;justify-content:center;font-size:22px}
 </style>
-<div id="bar"><button id="copy" disabled>Kaydet + Kapat (Enter)</button><button id="close">Kapat (Esc)</button><span id="msg">Taranıyor… görüntü hazır olana kadar bulanık</span></div>
-<div id="wrap"><div id="stage"><img id="img"></div><div id="fog">Taranıyor…</div></div>
+<div id="bar"><button id="copy" disabled>Save + Close (Enter)</button><button id="close">Close (Esc)</button><span id="msg">Scanning… the image is blurred until it is ready</span></div>
+<div id="wrap"><div id="stage"><img id="img"></div><div id="fog">Scanning…</div></div>
 <script>
  const $=(i)=>document.getElementById(i); let regions=[], scale=1, revealed=new Set();
  function layout(){ const im=$('img'),w=$('wrap'); scale=Math.min(1,w.clientWidth/im.naturalWidth,w.clientHeight/im.naturalHeight); im.style.width=(im.naturalWidth*scale)+'px'; }
  function place(d){ const g=d._g; d.style.left=g.x0*scale+'px'; d.style.top=g.y0*scale+'px'; d.style.width=(g.x1-g.x0)*scale+'px'; d.style.height=(g.y1-g.y0)*scale+'px'; }
  addEventListener('resize',()=>{ if(!$('img').naturalWidth) return; layout(); document.querySelectorAll('.eye').forEach(place); });
- kb.onScanning(()=>{ $('fog').style.display='flex'; $('copy').disabled=true; $('msg').textContent='Taranıyor… panoda şu an sadece "taranıyor" yazısı var'; });
+ kb.onScanning(()=>{ $('fog').style.display='flex'; $('copy').disabled=true; $('msg').textContent='Scanning… the clipboard only holds a "scanning" text for now'; });
  kb.onReady(({image,regions:r})=>{ regions=r; $('img').src=image; $('fog').style.display='none'; $('copy').disabled=false;
-   $('msg').textContent=r.length? r.length+' bölge kapatıldı. Bölgenin üstüne gel: göz çıkar, tıkla = göster/gizle. Pano: her zaman tamamen kapalı. Kaydet: burada gördüğün hâliyle (açtıkların açık kalır).' : 'Sır bulunamadı. Panoda orijinal ekran var.';
+   $('msg').textContent=r.length? r.length+' region(s) hidden. Hover a region: an eye appears, click = show/hide. Clipboard: always fully redacted. Save: exactly as you see it here (regions you opened stay open).' : 'No secrets found. The clipboard has the original screenshot.';
    $('img').onload=()=>{ layout(); document.querySelectorAll('.eye').forEach(e=>e.remove());
      regions.forEach(g=>{ const d=document.createElement('div'); d.className='eye'; d._g=g; place(d); d.innerHTML='<span>👁</span>';
        d.onclick=async()=>{ $('img').src=await kb.toggle(g.id); d.classList.toggle('rev'); revealed.has(g.id)?revealed.delete(g.id):revealed.add(g.id); }; $('stage').appendChild(d); }); }; });

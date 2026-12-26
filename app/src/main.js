@@ -7,9 +7,11 @@ const fs = require('fs');
 const os = require('os');
 const { createOcr } = require('./ocr');
 const { detectFromLines } = require('./detect');
-const { redact, mergeBoxes } = require('./redact');
+const { redact: redactRaw, mergeBoxes } = require('./redact');
+const { watermark } = require('./watermark');
+const redact = async (...a) => watermark(await redactRaw(...a));
 
-const PLACEHOLDER = 'keyblur: taranıyor… (scanning, the image is not ready yet)';
+const PLACEHOLDER = 'keyblur: scanning… (the image is not ready yet)';
 let ocr = null, tray = null, preview = null;
 let job = null; // { raw: Buffer, regions, revealed:Set, out:Buffer }
 
@@ -49,7 +51,7 @@ async function onHotkey() {
   if (preview && !preview.isDestroyed()) preview.hide(); // never capture our own window
   await new Promise((r) => setTimeout(r, 150));
   let raw;
-  try { raw = await captureScreen(); } catch (e) { new Notification({ title: 'keyblur', body: 'Ekran yakalanamadı: ' + e.message }).show(); return; }
+  try { raw = await captureScreen(); } catch (e) { new Notification({ title: 'keyblur', body: 'Could not capture the screen: ' + e.message }).show(); return; }
   if (process.env.KEYBLUR_RAW_DIR) { // TEST MODE ONLY: keep the raw capture so the detector can be evaluated offline (use FAKE secrets only)
     try { fs.mkdirSync(process.env.KEYBLUR_RAW_DIR, { recursive: true }); fs.writeFileSync(path.join(process.env.KEYBLUR_RAW_DIR, 'raw-' + stamp() + '.png'), raw); } catch (e) { console.error(e); }
   }
@@ -64,7 +66,7 @@ async function onHotkey() {
   const r = await scan(raw);
   job = { raw, regions: r.regions, revealed: r.revealed, out: r.out, ready: true };
   clipboard.write({ image: nativeImage.createFromBuffer(r.out) }); // clipboard: ALWAYS all regions closed, whatever is toggled later
-  new Notification({ title: 'keyblur', body: `✓ hazır (${((Date.now() - t0) / 1000).toFixed(1)} sn) – panoda tamamen kapalı hâli var` }).show();
+  new Notification({ title: 'keyblur', body: `✓ Ready (${((Date.now() - t0) / 1000).toFixed(1)} s) – the clipboard has the fully redacted image` }).show();
   send('ready', { image: 'data:image/png;base64,' + r.out.toString('base64'), regions: r.regions.map(({ id, x0, y0, x1, y1 }) => ({ id, x0, y0, x1, y1 })) });
 }
 
@@ -98,7 +100,7 @@ app.whenReady().then(async () => {
   globalShortcut.register('CommandOrControl+Shift+K', safe); // backup if Windows keeps PrintScreen for Snipping Tool
   tray = new Tray(nativeImage.createEmpty());
   tray.setToolTip('keyblur');
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Şimdi çek (PrintScreen / Ctrl+Shift+K)', click: safe }, { label: 'Çık', click: () => app.quit() }]));
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Capture now (PrintScreen / Ctrl+Shift+K)', click: safe }, { label: 'Quit', click: () => app.quit() }]));
   console.log('keyblur ready. PrintScreen registered:', ok);
 });
 app.on('window-all-closed', (e) => e.preventDefault()); // live in the tray
