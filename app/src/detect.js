@@ -167,7 +167,7 @@ function detectLine(words) {
     // value right after "NAME=" / "NAME: ": no left padding, so the label (and its "=") stays fully readable
     const afterLabel = /[=:]\s?$/.test(text.slice(Math.max(0, s - 2), s)) && s > 0;
     const padL = afterLabel ? PAD_L_LABEL : PAD_L;
-    boxes.push({ kind, medH, afterLabel, rx0: x0, rx1: x1, x0: x0 - padL * medH, y0: y0 - PAD_Y * medH, x1: x1 + PAD_X * medH, y1: y1 + PAD_Y * medH });
+    boxes.push({ kind, medH, afterLabel, cx0: Math.min(...words.map((w) => w.x0)), cx1: Math.max(...words.map((w) => w.x1)), rx0: x0, rx1: x1, x0: x0 - padL * medH, y0: y0 - PAD_Y * medH, x1: x1 + PAD_X * medH, y1: y1 + PAD_Y * medH });
   }
   return boxes;
 }
@@ -216,32 +216,32 @@ function wrapContinuation(boxes, all) {
   const out = [];
   const plain = (w) => /^[a-z]{2,12}[.,;:!?]?$/.test(w.t);
   const looksLabel = (t) => /^[A-Za-z_][A-Za-z0-9_]*[=:]/.test(t);
-  const rowOf = (cy, h) => all.filter((w) => Math.abs((w.y0 + w.y1) / 2 - cy) <= 0.5 * h).sort((a, c) => a.x0 - c.x0);
-  const queue = boxes.filter((b) => !b.kind.startsWith('card')).map((b) => ({ b, depth: 0 }));
+  const queue = boxes.filter((b) => b.cx0 !== undefined && !b.kind.startsWith('card')).map((b) => ({ b, depth: 0 }));
   while (queue.length) {
     const { b, depth } = queue.shift();
     if (depth >= 4) continue;
     const h = b.medH, cy = (b.y0 + b.y1) / 2;
-    const row = rowOf(cy, h);
+    // only words of THIS column (sidebars / side panels are other columns): starting inside the secret row's horizontal extent
+    const col = all.filter((w) => w.x0 >= b.cx0 - 2 * h && w.x0 <= b.cx1 + 0.5 * h);
+    const rowOf = (c) => col.filter((w) => Math.abs((w.y0 + w.y1) / 2 - c) <= 0.5 * h).sort((a, d) => a.x0 - d.x0);
+    const row = rowOf(cy);
     if (!row.length) continue;
-    const near = all.filter((w) => Math.abs((w.y0 + w.y1) / 2 - cy) <= 7 * h && w.x0 >= row[0].x0 - 3 * h);
-    const margin = Math.max(...near.map((w) => w.x1));
+    const margin = Math.max(...col.filter((w) => Math.abs((w.y0 + w.y1) / 2 - cy) <= 7 * h).map((w) => w.x1));
     if (b.rx1 < margin - 2.5 * h) continue;              // the secret ended before the right margin: nothing wrapped
-    const lineStart = row[0].x0;
-    // next row: first row whose centre is 0.9..2.6 text heights below
-    const below = all.filter((w) => { const d = (w.y0 + w.y1) / 2 - cy; return d > 0.9 * h && d < 2.6 * h; });
+    const starts = [row[0].x0]; if (/^\d{1,4}$/.test(row[0].t) && row[1]) starts.push(row[1].x0); // editor line-number gutter
+    const below = col.filter((w) => { const d = (w.y0 + w.y1) / 2 - cy; return d > 0.9 * h && d < 2.6 * h; });
     if (!below.length) continue;
     const ny = Math.min(...below.map((w) => (w.y0 + w.y1) / 2));
-    const next = rowOf(ny, h);
-    if (!next.length || Math.abs(next[0].x0 - lineStart) > 1.2 * h) continue; // continuation starts at the same left edge
-    if (looksLabel(next[0].t) || /^\d{1,4}$/.test(next[0].t)) continue; // a new NAME=value line / editor line number, not a wrapped tail
-    if (next.length > 3) continue;                        // a wrapped tail is one token (maybe split by OCR into 2-3 pieces), not a full line of words
+    const next = rowOf(ny).filter((w) => w.x1 <= margin + h);
+    if (!next.length || !starts.some((x) => Math.abs(next[0].x0 - x) <= 1.2 * h)) continue; // continuation starts at the same left edge
+    if (looksLabel(next[0].t) || /^\d{1,4}$/.test(next[0].t)) continue; // a new NAME=value line / line number, not a wrapped tail
+    if (next.length > 3) continue;                        // a wrapped tail is one token (OCR may split it in 2-3), not a line of words
     const keep = [];
     for (let i = 0; i < next.length; i++) { if (plain(next[i]) && next[i + 1] && plain(next[i + 1])) break; if (i > 0 && next[i].x0 - next[i - 1].x1 > 3 * h) break; keep.push(next[i]); }
     if (!keep.length) continue;
     if (keep.length > 1 && keep.every(plain)) continue;
     if (keep.length === 1 && plain(keep[0]) && next.length > 1) continue;
-    const nb = { kind: 'wrap', medH: h, rx0: keep[0].x0, rx1: Math.max(...keep.map((w) => w.x1)),
+    const nb = { kind: 'wrap', medH: h, cx0: b.cx0, cx1: b.cx1, rx0: keep[0].x0, rx1: Math.max(...keep.map((w) => w.x1)),
       x0: keep[0].x0 - PAD_L * h, x1: Math.max(...keep.map((w) => w.x1)) + PAD_X * h,
       y0: Math.min(...keep.map((w) => w.y0)) - PAD_Y * h, y1: Math.max(...keep.map((w) => w.y1)) + PAD_Y * h };
     out.push(nb); queue.push({ b: nb, depth: depth + 1 });
