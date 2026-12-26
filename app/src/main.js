@@ -60,8 +60,8 @@ async function onHotkey() {
   const t0 = Date.now();
   const r = await scan(raw);
   job = { raw, regions: r.regions, revealed: r.revealed, out: r.out, ready: true };
-  clipboard.write({ image: nativeImage.createFromBuffer(r.out) });
-  new Notification({ title: 'keyblur', body: `✓ hazır (${((Date.now() - t0) / 1000).toFixed(1)} sn) – panoda bulanık hâli var` }).show();
+  clipboard.write({ image: nativeImage.createFromBuffer(r.out) }); // clipboard: ALWAYS all regions closed, whatever is toggled later
+  new Notification({ title: 'keyblur', body: `✓ hazır (${((Date.now() - t0) / 1000).toFixed(1)} sn) – panoda tamamen kapalı hâli var` }).show();
   send('ready', { image: 'data:image/png;base64,' + r.out.toString('base64'), regions: r.regions.map(({ id, x0, y0, x1, y1 }) => ({ id, x0, y0, x1, y1 })) });
 }
 
@@ -69,13 +69,13 @@ ipcMain.handle('toggle', async (_e, id) => {
   if (!job || !job.ready) return null;
   job.revealed.has(id) ? job.revealed.delete(id) : job.revealed.add(id);
   job.out = await redact(job.raw, job.regions, job.revealed);
-  clipboard.write({ image: nativeImage.createFromBuffer(job.out) }); // clipboard always matches what the preview shows
+  // the clipboard is NOT touched here: it always holds the fully redacted image (copy = for pasting into chats/AI)
   return 'data:image/png;base64,' + job.out.toString('base64');
 });
 ipcMain.handle('save', async () => {
   if (!job || !job.ready) return null;
   const f = path.join(outDir(), stamp() + '.png');
-  fs.writeFileSync(f, job.out);
+  fs.writeFileSync(f, job.out); // the saved FILE shows regions as toggled (opened ones stay readable), the clipboard never does
   return f;
 });
 ipcMain.on('close', () => { if (preview && !preview.isDestroyed()) preview.close(); job = null; });
