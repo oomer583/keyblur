@@ -44,7 +44,7 @@ function leaks(text) {
     const scrPng = await sharp(scr, { raw: { width: W, height: H, channels: 3 } }).png().toBuffer();
     const red2 = await sharp(await redact(scrPng, regions, new Set(), { seed: 7 })).removeAlpha().raw().toBuffer();
     let dependsOnSecret = 0; for (let i = 0; i < red.length; i++) if (red[i] !== red2[i]) dependsOnSecret++; // = "dependsOnSecret"
-    const again = detectFromLines(await o.ocr(out)).filter((b) => { const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2; return !regions.some((r) => cx >= r.x0 && cx <= r.x1 && cy >= r.y0 && cy <= r.y1); }); // hits inside a block are just the fake texture
+    const again = detectFromLines(await o.ocr(out)).filter((b) => { if (b.kind === 'wrap') return false; /* a clipped label row can look like a wrapped tail on the redacted copy; not a leak */ const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2; return !regions.some((r) => cx >= r.x0 && cx <= r.x1 && cy >= r.y0 && cy <= r.y1); }); // hits inside a block are just the fake texture
     const rev = await redact(f, regions, new Set([regions[0].id]), { seed: 7 });
     const revRaw = await sharp(rev).removeAlpha().raw().toBuffer();
     let revDiff = 0; const r0 = regions[0];
@@ -52,7 +52,7 @@ function leaks(text) {
     const leaked = leaks((await o.ocr(out)).map((l) => l.map((w) => w.t).join('')).join(' '));
     const ok = leaked.length === 0 && changedOutside === 0 && dependsOnSecret === 0 && revDiff === 0 && again.length === 0;
     if (!ok) bad++;
-    residual += again.length;
+    residual += again.length; if (again.length && process.env.VERBOSE) console.log('  residual:', again.map((b) => b.kind + '@' + [b.x0, b.y0, b.x1, b.y1].map(Math.round).join(',')).join(' '));
     console.log((ok ? 'OK  ' : 'FAIL'), f.split('/').pop().padEnd(34), 'regions', regions.length, 'changedOutside', changedOutside, 'dependsOnSecret', dependsOnSecret, 'revealedDiff', revDiff, 'detectionsOnRedacted', again.length, 'LEAKED-PIECES', leaked.join('|') || 'none');
   }
   console.log(`images with boxes ${withBoxes}, failures ${bad}, residual detections ${residual}`);

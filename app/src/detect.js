@@ -4,8 +4,8 @@
 
 const COL_GAP = 3.0;
 const PAD_X = 0.9;
-const PAD_L_LABEL = 0.8; // same as PAD_L: the "NAME=" label-side rule is switched off (kept as a knob)
-const PAD_L = 0.8; // smaller on the left so a "NAME=" label stays readable
+const PAD_L_LABEL = 0.45; // same as PAD_L: the "NAME=" label-side rule is switched off (kept as a knob)
+const PAD_L = 0.45; // smaller on the left so a "NAME=" label stays readable
 const PAD_Y = 0.45;
 
 function shannon(s) {
@@ -41,6 +41,8 @@ const PATTERNS = [
   ['private_key', '-----BEGIN [A-Z ]*PRIVATE KEY-----', '', 0],
   ['db_password', ':\\s*/\\s*/\\s*[^:/\\s]+:\\s*(\\S{4,})\\s*@(?=[A-Za-z0-9.\\-]+)', '', 1],
   ['url_token', '[?&](?:token|access_token|api_key|key|secret|code)=([A-Za-z0-9._\\-]{8,})', '', 1],
+  // "my secrets are A1b2c3 and Z9y8x7": every following token that has a digit/symbol (joined by , ; & and/ve/ile) is a secret
+  ['said_secret', '(?:secrets?|passwords?|keys?|tokens?|credentials?|api\\s*keys?|[sş]ifre(?:ler)?(?:im)?)\\s*(?:is|are|was|were|=|:)\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{4,}(?:(?:\\s*[,;&]\\s*|\\s+(?:and|ve|ile|&)\\s+|\\s+)(?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{4,}){0,6})', 'i', 1],
   ['said_password', '(?:password|passwd|passcode|pwd)\\s*(?:is|was)\\s*[:=]?\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{3,}(?:\\s+(?=\\S*[\\d!@#$%^&*|])[^\\s"\',;]+){0,2}|[^\\s"\',;]{6,})', 'i', 1],
   // Turkish: "Şifrem Zq8!..." / "parola: ..." (value must contain a digit or symbol, to skip normal words)
   ['tr_password', '(?<![A-Za-z0-9_])[sSşŞ]ifre(?:m|miz|si)?\\s*(?:[:=]|is|:)?\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{6,})', 'i', 1],
@@ -103,9 +105,19 @@ function findSpans(line) {
   return spans;
 }
 
+// kinds that follow a spoken/written label ("my password is X"): never grow left over the label words themselves
+const LABELLED = /^(said_|tr_password)/;
+const PLAIN_WORD = /^[A-Za-zÇĞİÖŞÜçğıöşü]{1,14}[:=]?$/;
 const EXTEND_TO_EOL = new Set(['slack_tail', 'anthropic_key', 'openai_key', 'github_token', 'aws_access_key_id',
   'google_key', 'slack_token', 'stripe_key', 'jwt', 'bearer', 'url_token', 'kv_secret', 'entropy']);
 
+// Proportional fonts: estimate where character index i of a word starts using per-glyph widths (narrow i l t . : / ..., wide m w M W)
+const GW = (c) => ('il.:;,\'|!jI1'.includes(c) ? 0.45 : 'frt/()[]{}-"`'.includes(c) ? 0.62 : 'mwMW@%'.includes(c) ? 1.5 : /[A-Z0-9#$&_=+?~^*<>]/.test(c) ? 1.1 : 1);
+function charX(w, i) { // x position of the start of character i inside OCR word w
+  const t = w.t, tot = [...t].reduce((a, c) => a + GW(c), 0) || 1;
+  let acc = 0; for (let k = 0; k < Math.min(i, t.length); k++) acc += GW(t[k]);
+  return w.x0 + (w.x1 - w.x0) * (acc / tot);
+}
 const median = (a) => { const s = [...a].sort((x, y) => x - y); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; };
 
 // words: [{t, x0, y0, x1, y1}] of ONE text line (already split into UI columns)
@@ -131,22 +143,19 @@ function detectLine(words) {
     const [fs, fe] = spansW.find((x) => x[2] === first).slice(0, 2);
     const [ls, le] = spansW.find((x) => x[2] === last).slice(0, 2);
     if (hw.length === 1 && (s > fs || e < fe)) {
-      const cw = (first.x1 - first.x0) / Math.max(1, fe - fs);
-      x0 = first.x0 + cw * Math.max(0, s - fs);
-      x1 = first.x0 + cw * Math.min(fe - fs, e - fs);
+      x0 = charX(first, Math.max(0, s - fs));
+      x1 = charX(first, Math.min(fe - fs, e - fs));
     } else {
-      const cwf = (first.x1 - first.x0) / Math.max(1, fe - fs);
-      const cwl = (last.x1 - last.x0) / Math.max(1, le - ls);
-      if (s > fs) x0 = first.x0 + cwf * (s - fs);
-      if (e < le) x1 = last.x0 + cwl * (e - ls);
+      if (s > fs) x0 = charX(first, s - fs);
+      if (e < le) x1 = charX(last, e - ls);
     }
     // OCR may cut one token into several words with tiny gaps: grow the box over every word that touches it,
     // so a partly-read key can never leave its tail uncovered.
     for (let grew = true; grew;) {
       grew = false;
       for (const w of words) {
-        if (w.x0 > x1 && w.x0 - x1 < 0.55 * medH) { x1 = w.x1; y0 = Math.min(y0, w.y0); y1 = Math.max(y1, w.y1); grew = true; }
-        else if (w.x1 < x0 && x0 - w.x1 < 0.55 * medH) { x0 = w.x0; y0 = Math.min(y0, w.y0); y1 = Math.max(y1, w.y1); grew = true; }
+        if (w.x0 > x1 && w.x0 - x1 < 0.55 * medH && !(LABELLED.test(kind) && PLAIN_WORD.test(w.t))) { x1 = w.x1; y0 = Math.min(y0, w.y0); y1 = Math.max(y1, w.y1); grew = true; }
+        else if (w.x1 < x0 && x0 - w.x1 < 0.55 * medH && !(LABELLED.test(kind) && PLAIN_WORD.test(w.t))) { x0 = w.x0; y0 = Math.min(y0, w.y0); y1 = Math.max(y1, w.y1); grew = true; }
       }
     }
     if (EXTEND_TO_EOL.has(kind)) {
@@ -167,7 +176,10 @@ function detectLine(words) {
     // value right after "NAME=" / "NAME: ": no left padding, so the label (and its "=") stays fully readable
     const afterLabel = /[=:]\s?$/.test(text.slice(Math.max(0, s - 2), s)) && s > 0;
     const padL = afterLabel ? PAD_L_LABEL : PAD_L;
-    boxes.push({ kind, medH, afterLabel, cx0: Math.min(...words.map((w) => w.x0)), cx1: Math.max(...words.map((w) => w.x1)), rx0: x0, rx1: x1, x0: x0 - padL * medH, y0: y0 - PAD_Y * medH, x1: x1 + PAD_X * medH, y1: y1 + PAD_Y * medH });
+    // after a spoken label ("my password is X") the padding must not eat the end of the label word before the value
+    let boxX0 = x0 - padL * medH;
+    if (LABELLED.test(kind)) { const pw = words.filter((w) => w.x1 <= x0 + 1 && w.x1 > boxX0 && PLAIN_WORD.test(w.t)); if (pw.length) boxX0 = Math.max(boxX0, Math.max(...pw.map((w) => w.x1)) + 1); }
+    boxes.push({ kind, medH, afterLabel, cx0: Math.min(...words.map((w) => w.x0)), cx1: Math.max(...words.map((w) => w.x1)), rx0: x0, rx1: x1, x0: boxX0, y0: y0 - PAD_Y * medH, x1: x1 + PAD_X * medH, y1: y1 + PAD_Y * medH });
   }
   return boxes;
 }
@@ -278,7 +290,9 @@ function growAcrossRow(boxes, allWords) {
       curL = Math.min(curL, w.x0); y0 = Math.min(y0, w.y0); y1 = Math.max(y1, w.y1);
     }
     const grewLeft = curL < b.rx0;
+    const prevX0 = b.x0;
     b.rx0 = curL; b.x0 = curL - (b.afterLabel && !grewLeft ? PAD_L_LABEL : PAD_L) * b.medH;
+    if (LABELLED.test(b.kind) && !grewLeft) b.x0 = Math.max(b.x0, prevX0); // keep the label clamp from detectLine
     b.rx1 = cur; b.x1 = cur + PAD_X * b.medH; b.y0 = y0 - PAD_Y * b.medH; b.y1 = y1 + PAD_Y * b.medH;
   }
 }

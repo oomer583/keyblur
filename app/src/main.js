@@ -1,7 +1,7 @@
 'use strict';
 // keyblur main process: global hotkey -> capture the screen -> scan locally -> auto-copy the REDACTED image.
 // The raw screenshot is never written to disk or to the clipboard. All work is local, nothing uses the network.
-const { app, BrowserWindow, globalShortcut, desktopCapturer, screen, clipboard, nativeImage, ipcMain, Tray, Menu, Notification } = require('electron');
+const { app, BrowserWindow, globalShortcut, desktopCapturer, screen, clipboard, ClipboardItem, nativeImage, ipcMain, Tray, Menu, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -65,7 +65,7 @@ async function onHotkey() {
   const t0 = Date.now();
   const r = await scan(raw);
   job = { raw, regions: r.regions, revealed: r.revealed, out: r.out, ready: true };
-  clipboard.write({ image: nativeImage.createFromBuffer(r.out) }); // clipboard: ALWAYS all regions closed, whatever is toggled later
+  await clipboard.write([new ClipboardItem({ 'image/png': new Blob([r.out], { type: 'image/png' }) })]); // clipboard: ALWAYS all regions closed, whatever is toggled later (Electron 45: write() takes ClipboardItem[])
   new Notification({ title: 'keyblur', body: `✓ Ready (${((Date.now() - t0) / 1000).toFixed(1)} s) – the clipboard has the fully redacted image` }).show();
   send('ready', { image: 'data:image/png;base64,' + r.out.toString('base64'), regions: r.regions.map(({ id, x0, y0, x1, y1 }) => ({ id, x0, y0, x1, y1 })) });
 }
