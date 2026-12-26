@@ -142,16 +142,21 @@ function detectLine(words) {
       }
     }
     if (EXTEND_TO_EOL.has(kind)) {
+      // black out from the value start to the end of the secret: stop where ordinary prose resumes
+      // (two plain lowercase words in a row, e.g. "into the"); never stop on a single word, a real key can contain one by chance.
       const lw = words.filter((w) => w.x0 >= x0 - 1);
-      x1 = Math.max(x1, ...lw.map((w) => w.x1));
-      y0 = Math.min(y0, ...lw.map((w) => w.y0));
-      y1 = Math.max(y1, ...lw.map((w) => w.y1));
+      const plain = (w) => /^[a-z]{2,12}[.,;:!?]?$/.test(w.t);
+      const specEnd = x1;
+      let end = lw.length;
+      for (let i = 0; i + 1 < lw.length; i++) {
+        if (lw[i].x0 >= specEnd - 1 && plain(lw[i]) && plain(lw[i + 1])) { end = i; break; }
+      }
+      const keep = lw.slice(0, end);
+      x1 = Math.max(x1, ...keep.map((w) => w.x1));
+      y0 = Math.min(y0, ...keep.map((w) => w.y0));
+      y1 = Math.max(y1, ...keep.map((w) => w.y1));
     }
-    if (kind === 'entropy' && (e - s) >= 0.5 * text.length) {
-      x0 = Math.min(...words.map((w) => w.x0));
-      x1 = Math.max(...words.map((w) => w.x1));
-    }
-    boxes.push({ kind, x0: x0 - PAD_X * medH, y0: y0 - PAD_Y * medH, x1: x1 + PAD_X * medH, y1: y1 + PAD_Y * medH });
+    boxes.push({ kind, medH, rx1: x1, x0: x0 - PAD_X * medH, y0: y0 - PAD_Y * medH, x1: x1 + PAD_X * medH, y1: y1 + PAD_Y * medH });
   }
   return boxes;
 }
@@ -176,7 +181,30 @@ function splitColumns(lines) {
 function detectFromLines(lines) {
   const boxes = [];
   for (const seg of splitColumns(lines)) boxes.push(...detectLine(seg));
+  growAcrossRow(boxes, lines.flat());
   return boxes;
+}
+
+// OCR can cut one UI row into several fragments (even duplicated ones). Grow every box to the right over the
+// words of ANY fragment on the same row, until ordinary prose resumes. A key's tail must never stay visible.
+function growAcrossRow(boxes, allWords) {
+  const plain = (w) => /^[a-z]{2,12}[.,;:!?]?$/.test(w.t);
+  for (const b of boxes) {
+    const cy0 = b.y0 + PAD_Y * b.medH, cy1 = b.y1 - PAD_Y * b.medH;
+    const row = allWords
+      .filter((w) => { const cy = (w.y0 + w.y1) / 2; return cy >= cy0 - 0.3 * b.medH && cy <= cy1 + 0.3 * b.medH && w.x0 >= b.rx1 - 2; })
+      .sort((a, c) => a.x0 - c.x0);
+    let cur = b.rx1, y0 = cy0, y1 = cy1;
+    for (let i = 0; i < row.length; i++) {
+      const w = row[i];
+      // OCR leaves holes where it could not read glyphs: a key-like word (digits / mixed case) may sit far from the box
+      const keyLike = w.t.length >= 6 && /\d/.test(w.t) && /[A-Za-z]/.test(w.t);
+      if (w.x0 - cur > (keyLike ? 8 : COL_GAP) * b.medH) break;
+      if (plain(w) && row[i + 1] && plain(row[i + 1])) break;
+      cur = Math.max(cur, w.x1); y0 = Math.min(y0, w.y0); y1 = Math.max(y1, w.y1);
+    }
+    b.rx1 = cur; b.x1 = cur + PAD_X * b.medH; b.y0 = y0 - PAD_Y * b.medH; b.y1 = y1 + PAD_Y * b.medH;
+  }
 }
 
 module.exports = { detectFromLines, detectLine, findSpans, splitColumns, PATTERNS };

@@ -5,6 +5,21 @@ const sharp = require('sharp');
 const { createOcr } = require('../src/ocr');
 const { detectFromLines } = require('../src/detect');
 const { redact, mergeBoxes } = require('../src/redact');
+const fs = require('fs');
+// every fake secret we ever put on screen: if any 6-char piece of one is still readable after redaction, that is a leak
+const SECRETS = [
+  ...fs.readFileSync('/home/claude/fake_keys.txt', 'utf8').split('\n').map((l) => l.split(/[=: ]/).pop()).filter((x) => x.length >= 12 && !/[@\/]/.test(x)),
+  ...[...fs.readFileSync('/home/claude/fake_keys.txt', 'utf8').matchAll(/postgres:\/\/admin:([^@]+)@/g)].map((m) => m[1]),
+  'sk-proj-xqvmj1ixEf6CwcI_SKZ9VSnO0R0mfWU_PoShkBcnuH54rsxa', 'ghp_vPEHI29SwV3vJuKQcth0F0Z6onc5ApzZLOqL',
+  'sk-proj-WHV_TRMNKjg3XHzWg4os_txJ-EmIc_GoC15kNKd_rBNN81kO', 'ghp_YMM8swV7ySVCXnEdo4GrAZegis233cVSphPO', '1yhbjdjRoQWh',
+  'sk-proj-InANq1eSsjJ_m5vb4GBXlWw9iYONymwpea8HIbvp_Xp_Z2Z4', 'AKIAKRSZVWUKLEUWXIL1', '5VKp/h9rP58TVA7bs/sDEiN+OjJnNzlWac6511eN',
+];
+function leaks(text) {
+  const t = text.replace(/\s+/g, '');
+  const hits = [];
+  for (const s of SECRETS) for (let i = 0; i + 6 <= s.length; i++) if (t.includes(s.slice(i, i + 6))) { hits.push(s.slice(i, i + 6)); break; }
+  return hits;
+}
 (async () => {
   const o = await createOcr();
   let bad = 0, withBoxes = 0, residual = 0;
@@ -29,11 +44,12 @@ const { redact, mergeBoxes } = require('../src/redact');
     const rev = await redact(f, regions, new Set([regions[0].id]));
     const revRaw = await sharp(rev).removeAlpha().raw().toBuffer();
     let revDiff = 0; const r0 = regions[0];
-    for (let y = Math.max(0, Math.floor(r0.y0)); y < Math.min(H, Math.ceil(r0.y1)); y++) for (let x = Math.max(0, Math.floor(r0.x0)); x < Math.min(W, Math.ceil(r0.x1)); x++) { const p = (y * W + x) * 3; if (revRaw[p] !== src[p] || revRaw[p + 1] !== src[p + 1] || revRaw[p + 2] !== src[p + 2]) revDiff++; }
-    const ok = changedOutside === 0 && nonSolidInside === 0 && revDiff === 0 && again.length === 0;
+    for (let y = Math.max(0, Math.floor(r0.y0)); y < Math.min(H, Math.ceil(r0.y1)); y++) for (let x = Math.max(0, Math.floor(r0.x0)); x < Math.min(W, Math.ceil(r0.x1)); x++) { const p = (y * W + x) * 3; if (regions.some((q) => q.id !== r0.id && x >= q.x0 && x < q.x1 && y >= q.y0 && y < q.y1)) continue; if (revRaw[p] !== src[p] || revRaw[p + 1] !== src[p + 1] || revRaw[p + 2] !== src[p + 2]) revDiff++; }
+    const leaked = leaks((await o.ocr(out)).map((l) => l.map((w) => w.t).join('')).join(' '));
+    const ok = leaked.length === 0 && changedOutside === 0 && nonSolidInside === 0 && revDiff === 0 && again.length === 0;
     if (!ok) bad++;
     residual += again.length;
-    console.log((ok ? 'OK  ' : 'FAIL'), f.split('/').pop().padEnd(34), 'regions', regions.length, 'changedOutside', changedOutside, 'nonSolidInside', nonSolidInside, 'revealedDiff', revDiff, 'detectionsOnRedacted', again.length);
+    console.log((ok ? 'OK  ' : 'FAIL'), f.split('/').pop().padEnd(34), 'regions', regions.length, 'changedOutside', changedOutside, 'nonSolidInside', nonSolidInside, 'revealedDiff', revDiff, 'detectionsOnRedacted', again.length, 'LEAKED-PIECES', leaked.join('|') || 'none');
   }
   console.log(`images with boxes ${withBoxes}, failures ${bad}, residual detections ${residual}`);
   await o.close();

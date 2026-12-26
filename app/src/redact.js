@@ -13,7 +13,10 @@ function mergeBoxes(boxes, gap = 2) {
     let cur = { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, kinds: [b.kind] };
     for (let i = out.length - 1; i >= 0; i--) {
       const o = out[i];
-      if (cur.x0 <= o.x1 + gap && o.x0 <= cur.x1 + gap && cur.y0 <= o.y1 + gap && o.y0 <= cur.y1 + gap) {
+      // merge only boxes on the same text row (>=50% vertical overlap); stacked lines stay separate so labels above stay readable
+      const vOverlap = Math.min(cur.y1, o.y1) - Math.max(cur.y0, o.y0);
+      const sameRow = vOverlap >= 0.5 * Math.min(cur.y1 - cur.y0, o.y1 - o.y0);
+      if (sameRow && cur.x0 <= o.x1 + gap && o.x0 <= cur.x1 + gap) {
         cur = { x0: Math.min(cur.x0, o.x0), y0: Math.min(cur.y0, o.y0), x1: Math.max(cur.x1, o.x1), y1: Math.max(cur.y1, o.y1), kinds: [...o.kinds, ...cur.kinds] };
         out.splice(i, 1);
       }
