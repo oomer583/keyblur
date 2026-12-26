@@ -40,6 +40,9 @@ const PATTERNS = [
   ['db_password', ':\\s*/\\s*/\\s*[^:/\\s]+:\\s*(\\S{4,})\\s*@(?=[A-Za-z0-9.\\-]+)', '', 1],
   ['url_token', '[?&](?:token|access_token|api_key|key|secret|code)=([A-Za-z0-9._\\-]{8,})', '', 1],
   ['said_password', '\\b(?:password|passwd|passcode|pwd)\\s+(?:is|was)\\s*[:=]?\\s*["\']?([^\\s"\',;]{6,})', 'i', 1],
+  // Turkish: "Şifrem Zq8!..." / "parola: ..." (value must contain a digit or symbol, to skip normal words)
+  ['tr_password', '(?<![A-Za-z0-9_])[sSşŞ]ifre(?:m|miz|si)?\\s*(?:[:=]|is|:)?\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{6,})', 'i', 1],
+  ['tr_password2', '(?<![A-Za-z0-9_])parola(?:m|miz|si)?\\s*(?:[:=])?\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{6,})', 'i', 1],
   // value runs to end of line and may contain spaces: OCR often inserts fake spaces inside keys
   ['kv_secret', '(?:password|passwd|pass|secret|token|api[_-]?key|\\bkey)\\s*[:=]\\s*["\']?([^\\s"\'].{5,})$', 'i', 1],
 ].map(([n, src, fl, g]) => [n, new RegExp(src, 'gd' + fl), g]);
@@ -64,13 +67,15 @@ function looksLikeGitSha(tok) {
 function entropyCandidates(line) {
   const out = [];
   for (const m of line.matchAll(ENTROPY_TOKEN_RE)) {
-    const tok = m[0];
+    let tok = m[0], off = 0;
+    const lab = /^[A-Za-z_][A-Za-z0-9_]*[=:]+/.exec(tok); // keep "NAME=" visible, cover only the value
+    if (lab && tok.length - lab[0].length >= 20) { off = lab[0].length; tok = tok.slice(off); }
     if (UUID_RE.test(tok) || UUIDISH_RE.test(tok) || HEX40_RE.test(tok) || looksLikeGitSha(tok)) continue;
     if (hasImageHead(tok) || tok.startsWith('sha512-') || tok.startsWith('sha256-') || tok.startsWith('sha1-')) continue;
     if (/^[a-z_\-]+$/.test(tok)) continue;
     if (!(/[A-Za-z]/.test(tok) && /\d/.test(tok))) continue;
     if (shannon(tok) < 3.6) continue;
-    out.push(['entropy', m.index, m.index + tok.length]);
+    out.push(['entropy', m.index + off, m.index + off + tok.length]);
   }
   return out;
 }
