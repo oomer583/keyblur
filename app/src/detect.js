@@ -40,6 +40,8 @@ const PATTERNS = [
   ['bearer', '[Bb]earer\\s+([A-Za-z0-9._\\-]{20,})', '', 1],
   ['private_key', '-----BEGIN [A-Z ]*PRIVATE KEY-----', '', 0],
   ['db_password', ':\\s*/\\s*/\\s*[^:/\\s]+:\\s*(\\S{4,})\\s*@(?=[A-Za-z0-9.\\-]+)', '', 1],
+  // a shared-conversation link opens for ANYONE who has the address, so the id is a secret (normal chat addresses are not)
+  ['chat_share_link', '(?:claude\\.ai|chatgpt\\.com|chat\\.openai\\.com|grok\\.com|gemini\\.google\\.com|perplexity\\.ai)/(?:share|s)/([A-Za-z0-9_\\-]{8,})', 'i', 1],
   ['url_token', '[?&](?:token|access_token|api_key|key|secret|code)=([A-Za-z0-9._\\-]{8,})', '', 1],
   // "my secrets are A1b2c3 and Z9y8x7": every following token that has a digit/symbol (joined by , ; & and/ve/ile) is a secret
   ['said_secret', '(?:secrets?|passwords?|keys?|tokens?|credentials?|api\\s*keys?|[sş]ifre(?:ler)?(?:im)?)\\s*(?:is|are|was|were|=|:)\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{4,}(?:(?:\\s*[,;&]\\s*|\\s+(?:and|ve|ile|&)\\s+|\\s+)(?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{4,}){0,6})', 'i', 1],
@@ -71,10 +73,14 @@ function looksLikeGitSha(tok) {
 
 // "github.com/oomer583/keyblur" is a repository address, not a secret: inside a URL (no user:pass@), every slash-separated
 // piece of 8+ characters is word-like (low entropy). Random tokens in paths (Slack webhooks, signed URLs) have high-entropy pieces and stay hidden.
+const CHAT_URL_RE = /^(?:[A-Za-z][A-Za-z0-9+.\-]*:\/\/)?(?:www\.)?(?:claude\.ai|chatgpt\.com|chat\.openai\.com|gemini\.google\.com|grok\.com|perplexity\.ai|copilot\.microsoft\.com|chat\.deepseek\.com|chat\.mistral\.ai)\/[^\s?#]*$/i;
 function isPlainUrlPath(line, idx, tok) {
   if (!tok.includes('/')) return false;
   const run = (line.slice(0, idx).match(/\S*$/) || [''])[0] + tok;
   if (!/^[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^@\s]*$/.test(run) && !/^[\w.\-]+\.[a-z]{2,}\//i.test(run)) return false;
+  // address of a conversation in an AI chat app (claude.ai/chat/<id>, chatgpt.com/c/<id>, gemini.google.com/app/<id>, ...): it only opens for the signed-in owner,
+  // so it is not a secret. "share" links open for anyone who has the address, so those stay hidden.
+  if (CHAT_URL_RE.test(run) && !/\/(?:share|s)\//i.test(run)) return true;
   // owner and repository names on code hosts are public names, not secrets, however random they look (secrets there are keys like ghp_..., caught by their own rules).
   // gist.github.com is NOT included: a "secret gist" is protected only by its address.
   if (/^(?:[A-Za-z][A-Za-z0-9+.\-]*:\/\/)?(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|huggingface\.co)\/[^\s?#]*$/i.test(run)) return true;

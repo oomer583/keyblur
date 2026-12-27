@@ -44,7 +44,16 @@ function showPreview() {
   preview = new BrowserWindow({ width: 1100, height: 720, title: 'keyblur', webPreferences: { preload: path.join(__dirname, 'ui', 'preload.js'), contextIsolation: true, sandbox: false, spellcheck: false } });
   preview.setMenuBarVisibility(false);
   preview.loadFile(path.join(__dirname, 'ui', 'preview.html'));
+  preview.on('focus', () => preview.flashFrame(false));
   preview.on('closed', () => { preview = null; });
+}
+
+// Keep a reference: a notification that is garbage collected never fires its click event.
+let lastNote = null;
+function notify(body) {
+  lastNote = new Notification({ title: 'keyblur', body });
+  lastNote.on('click', () => { if (preview && !preview.isDestroyed()) { preview.show(); preview.focus(); } });
+  lastNote.show();
 }
 
 const safe = () => onHotkey().catch((e) => { console.error("keyblur HATA:", e); try { clipboard.writeText(""); } catch {} });
@@ -67,7 +76,8 @@ async function onHotkey(testRaw) {
   const r = await scan(raw);
   job = { raw, regions: r.regions, revealed: r.revealed, out: r.out, ready: true };
   await clipboard.write([new ClipboardItem({ 'image/png': new Blob([r.out], { type: 'image/png' }) })]); // clipboard: ALWAYS all regions closed, whatever is toggled later (Electron 45: write() takes ClipboardItem[])
-  new Notification({ title: 'keyblur', body: `✓ Ready (${((Date.now() - t0) / 1000).toFixed(1)} s) – the clipboard has the fully redacted image` }).show();
+  notify(`Screenshot captured (${((Date.now() - t0) / 1000).toFixed(1)} s). The clipboard has the fully redacted image. Click to edit.`);
+  if (preview && !preview.isDestroyed() && !preview.isFocused()) preview.flashFrame(true); // like the Windows apps: the taskbar button blinks until you open the window
   send('ready', { image: 'data:image/png;base64,' + r.out.toString('base64'), regions: r.regions.map(({ id, x0, y0, x1, y1 }) => ({ id, x0, y0, x1, y1 })) });
 }
 
