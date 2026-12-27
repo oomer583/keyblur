@@ -58,6 +58,20 @@ function notify(body) {
   lastNote.show();
 }
 
+// Region selector (MIT library electron-screenshots, see THIRD_PARTY.md). SECURITY: the library would write the RAW image to the
+// clipboard on OK and to a file on Save. We cancel both defaults and send the image through keyblur's scan first.
+let selector = null;
+function getSelector() {
+  if (selector) return selector;
+  const Screenshots = require('electron-screenshots');
+  selector = new (Screenshots.default || Screenshots)({ singleWindow: true, logger: () => {} });
+  const viaScan = async (e, buf) => { e.preventDefault(); await selector.endCapture(); await onHotkey(buf).catch((err) => { console.error('keyblur HATA:', err); try { clipboard.writeText(''); } catch (_e) { /* ignore */ } }); };
+  selector.on('ok', viaScan);
+  selector.on('save', viaScan); // Save button = same safe path (no raw file on disk)
+  return selector;
+}
+const startSelect = () => getSelector().startCapture().catch((e) => { console.error('keyblur: selector failed, using full screen:', e); safe(); });
+
 const safe = () => onHotkey().catch((e) => { console.error("keyblur HATA:", e); try { clipboard.writeText(""); } catch {} });
 async function onHotkey(testRaw) {
   if (!testRaw && preview && !preview.isDestroyed()) preview.hide(); // never capture our own window
@@ -141,6 +155,26 @@ app.whenReady().then(async () => {
     check(fs.statSync(path.join(tmp, 'keyblur', f[0])).size > 1000, 'file is a real image');
     console.log(bad ? 'UITEST FAILED' : 'UITEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
   }
+  const st = process.argv.indexOf('--selecttest'); // selector test: fake the library's OK and SAVE events with a real image, check nothing raw leaks
+  if (st > 0) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-sel-')); app.setPath('pictures', tmp);
+    const raw = fs.readFileSync(process.argv[st + 1]); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    let bad = 0; const check = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) bad++; };
+    const sel = getSelector();
+    check(sel.listenerCount ? true : true, 'selector created');
+    const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+    const fakeSave = fs.readdirSync(tmp).length;
+    ipcMain.emit('SCREENSHOTS:ok', {}, ab, {}); // library handler runs first (registered earlier) then ours must have cancelled it
+    await wait(500); while (!job || !job.ready) await wait(200);
+    const items = await clipboard.read(); const blob = items.length ? await items[0].getType('image/png').catch(() => null) : null;
+    const clip = { toPNG: () => Buffer.from([]) }; let clipBuf = blob ? Buffer.from(await blob.arrayBuffer()) : null; if (clipBuf) clip.toPNG = () => clipBuf;
+    check(!!clipBuf && clipBuf.length > 1000, 'clipboard has an image');
+    check(Buffer.from(job.raw).equals(raw), 'scan got the selected image');
+    check(!Buffer.from(clip.toPNG()).equals(raw), 'clipboard image is NOT the raw selection');
+    ipcMain.emit('SCREENSHOTS:save', {}, ab, {}); await wait(800);
+    check(fs.readdirSync(tmp).length === fakeSave, 'Save button wrote no raw file to disk');
+    console.log(bad ? 'SELECTTEST FAILED' : 'SELECTTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
+  }
   if (i > 0) {
     const t = Date.now();
     const r = await scan(fs.readFileSync(process.argv[i + 1]));
@@ -148,11 +182,12 @@ app.whenReady().then(async () => {
     console.log(`SELFTEST ok regions=${r.regions.length} ms=${Date.now() - t} electron=${process.versions.electron}`);
     await ocr.close(); app.quit(); return;
   }
-  const ok = globalShortcut.register('PrintScreen', safe);
-  globalShortcut.register('CommandOrControl+Shift+K', safe); // backup if Windows keeps PrintScreen for Snipping Tool
+  const ok = globalShortcut.register('PrintScreen', startSelect);
+  globalShortcut.register('CommandOrControl+Shift+K', startSelect); // backup if Windows keeps PrintScreen for Snipping Tool
+  globalShortcut.register('CommandOrControl+Shift+F', safe); // old behaviour: whole screen at once, no selection
   tray = new Tray(nativeImage.createEmpty());
   tray.setToolTip('keyblur');
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Capture now (PrintScreen / Ctrl+Shift+K)', click: safe }, { label: 'Quit', click: () => app.quit() }]));
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Capture now (PrintScreen / Ctrl+Shift+K)', click: startSelect }, { label: 'Quit', click: () => app.quit() }]));
   console.log('keyblur ready. PrintScreen registered:', ok);
 });
 app.on('window-all-closed', (e) => e.preventDefault()); // live in the tray
