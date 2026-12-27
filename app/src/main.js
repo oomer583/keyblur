@@ -91,6 +91,12 @@ function getSelector() {
       console.log('keyblur: scan done');
     } catch (err) { console.error('keyblur HATA:', err); try { clipboard.writeText(''); } catch (_e) { /* ignore */ } }
   };
+  { // the overlay is a web page: show its console errors in the terminal (a stuck OK has no other trace)
+    const wc = selector.$view.webContents;
+    wc.on('console-message', (...a) => { const d = a[0] && a[0].message !== undefined ? a[0] : { level: a[1], message: a[2] }; console.log('keyblur overlay:', d.level, String(d.message).slice(0, 300)); });
+    wc.on('render-process-gone', (_e, d) => console.error('keyblur overlay: render process gone', d && d.reason));
+    wc.on('preload-error', (_e, f, err) => console.error('keyblur overlay: preload error', f, err));
+  }
   selector.on('ok', viaScan);
   selector.on('save', viaScan); // Save button = same safe path (no raw file on disk)
   selector.on('cancel', () => { cleanShot = null; });
