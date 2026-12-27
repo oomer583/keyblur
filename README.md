@@ -27,27 +27,6 @@ npx electron .
 
 Then press PrintScreen. The tray icon has "Capture now" and "Quit".
 
-## 🤖 Use it as an agent filter (CLI and MCP)
-The same engine runs without the window, so an AI agent can get a redacted screenshot instead of the raw one.
-
-**Command line** (inside `app/`):
-```
-node src/cli.js screenshot.png -o safe.png     # prints one JSON line, exit code 0 = redacted, 3 = needs user review
-```
-
-**MCP server** (stdio, local only). One tool, `redact_image(path, user_confirmed?)`:
-```
-claude mcp add keyblur -- node /full/path/to/keyblur/app/src/mcp.js
-```
-or add `{"mcpServers":{"keyblur":{"command":"node","args":["/full/path/to/keyblur/app/src/mcp.js"]}}}` to your MCP client's config.
-
-- It returns the redacted PNG plus a short report: how many regions, which kinds of secret (never the text), how well the OCR could read the image.
-- If **nothing** is found, the image is returned as it is, with `secretsFound: 0`. The agent decides.
-- If the OCR cannot read the image reliably (blurred, tiny text, heavy compression), status is `needs_user_review` and **no image is returned**. The agent is told to ask you. Only after you agree does it call again with `user_confirmed=true`.
-- The raw image is never returned. Only png, jpg, webp, bmp and gif files up to 25 MB, given as an absolute path.
-
-**Honest limits of this mode:** the tool cannot stop an agent from setting `user_confirmed=true` without asking you, and it cannot stop an agent from opening the raw file directly. It protects the images that go through it. The reading-quality gate was calibrated on about 34 real screenshots and a few blurred or shrunken copies, not on a large set.
-
 ## 🔍 What it finds
 Provider keys (GitHub, OpenAI, Anthropic, AWS, Google, Slack, Stripe), JWTs, bearer tokens, private keys, `NAME=value` secrets, "my password is …" and "my secrets are A and B" sentences (also in Turkish), passwords inside database URLs, long random-looking strings, and card numbers. Words around a secret stay readable, for example `my password is` and `GITHUB_TOKEN=`.
 
@@ -68,6 +47,27 @@ It handles dark and light themes, coloured chat bubbles, selected rows, secrets 
 - Scanning takes a few seconds, longer on busy screens.
 - The detector was built from fake secrets only. It can miss real formats we have not seen.
 - **Always look at the preview before you share an image.**
+
+## 🧰 Extra: command line and MCP server
+The same engine runs without the window. The main flow (PrintScreen) already hides secrets before anything is copied, so this part is for images keyblur did not capture itself: old screenshots, shots from other tools or a phone, or a folder of files to clean up. Both run **locally** on your own computer, there is no server.
+
+**Command line** (inside `app/`):
+```
+node src/cli.js screenshot.png -o safe.png     # prints one JSON line, exit code 0 = redacted, 3 = needs user review
+```
+
+**MCP server** (stdio, local only). One tool, `redact_image(path, user_confirmed?)`:
+```
+claude mcp add keyblur -- node /full/path/to/keyblur/app/src/mcp.js
+```
+or add `{"mcpServers":{"keyblur":{"command":"node","args":["/full/path/to/keyblur/app/src/mcp.js"]}}}` to your MCP client's config.
+
+- It returns the redacted PNG plus a short report: how many regions, which kinds of secret (never the text), how well the OCR could read the image.
+- If **nothing** is found, the image is returned as it is, with `secretsFound: 0`. The agent decides.
+- If the OCR cannot read the image reliably (blurred, tiny text, heavy compression), status is `needs_user_review` and **no image is returned**. The agent is told to ask you. Only after you agree does it call again with `user_confirmed=true`.
+- The raw image is never returned. Only png, jpg, webp, bmp and gif files up to 25 MB, given as an absolute path.
+
+**Honest limits of this mode:** the tool cannot stop an agent from setting `user_confirmed=true` without asking you, and it cannot stop an agent from opening the raw file directly. It protects the images that go through it. The reading-quality gate was calibrated on about 34 real screenshots and a few blurred or shrunken copies, not on a large set.
 
 ## 🧪 Tests
 ```
