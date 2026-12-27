@@ -51,7 +51,8 @@ function showPreview() {
 // Keep a reference: a notification that is garbage collected never fires its click event.
 let lastNote = null;
 function notify(body) {
-  lastNote = new Notification({ title: 'keyblur', body });
+  lastNote = new Notification({ title: 'keyblur', body, actions: [{ type: 'button', text: 'Edit and share' }] }); // like the Windows Snipping Tool toast: text + one button
+  lastNote.on('action', () => { if (preview && !preview.isDestroyed()) { preview.show(); preview.focus(); } });
   lastNote.on('failed', (_e, err) => console.error('keyblur: notification failed:', err));
   lastNote.on('click', () => { if (preview && !preview.isDestroyed()) { preview.show(); preview.focus(); } });
   lastNote.show();
