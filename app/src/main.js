@@ -1,7 +1,7 @@
 'use strict';
 // keyblur main process: global hotkey -> capture the screen -> scan locally -> auto-copy the REDACTED image.
 // The raw screenshot is never written to disk or to the clipboard. All work is local, nothing uses the network.
-const { app, session, BrowserWindow, globalShortcut, desktopCapturer, screen, clipboard, ClipboardItem, nativeImage, ipcMain, Tray, Menu, Notification } = require('electron');
+const { app, session, BrowserWindow, globalShortcut, desktopCapturer, screen, clipboard, ClipboardItem, nativeImage, ipcMain, Tray, Menu, Notification, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -182,15 +182,21 @@ ipcMain.handle('edit', async (_e, d) => { // d = { ann: dataURL|null (drawing la
 });
 ipcMain.handle('copy', async () => { if (!job || !job.ready) return false; await toClipboard(); return true; });
 // capture mode (rectangle / full screen) and delay are remembered like in the Snipping Tool; the hotkeys follow them
-const cfgGet = () => { const st = readSettings(); return { mode: st.mode === 'full' ? 'full' : 'rect', delay: [0, 3, 5, 10].includes(st.delay) ? st.delay : 0 }; };
+const cfgGet = () => { const st = readSettings(); return { mode: st.mode === 'full' ? 'full' : 'rect', delay: [0, 3, 5, 10].includes(st.delay) ? st.delay : 0, projectFolders: st.projectFolders !== false }; };
 ipcMain.handle('cfg-get', () => cfgGet());
-ipcMain.handle('cfg-set', (_e, c) => { const st = readSettings(); st.mode = c && c.mode === 'full' ? 'full' : 'rect'; st.delay = c && [0, 3, 5, 10].includes(c.delay) ? c.delay : 0; try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e2) { /* not critical */ } return cfgGet(); });
+ipcMain.on('open-folder', () => { shell.openPath(outDir()); });
+ipcMain.handle('cfg-set', (_e, c) => { const st = readSettings(); st.mode = c && c.mode === 'full' ? 'full' : 'rect'; st.delay = c && [0, 3, 5, 10].includes(c.delay) ? c.delay : 0; st.projectFolders = !(c && c.projectFolders === false); try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e2) { /* not critical */ } return cfgGet(); });
 async function startFlow() { const c = cfgGet(); if (c.delay) await new Promise((r) => setTimeout(r, c.delay * 1000)); return c.mode === 'full' ? safe() : startSelect(); }
 ipcMain.on('newshot', () => { if (preview && !preview.isDestroyed()) preview.hide(); setTimeout(() => startFlow(), 250); });
 ipcMain.handle('save', async (_e, n) => {
   if (!job || !job.ready) return null;
   // n = { project, topic } from the naming popup; null/empty = skipped (timestamp only)
-  const f = names.uniquePath(outDir(), n || {});
+  // One folder per project (can be switched off): the name typed in the popup is the folder; the popup remembers it, so everything goes
+  // to the same folder until a different project name is typed. A skipped popup keeps using the last project (timestamp-only file name).
+  let dir = outDir();
+  const st0 = readSettings(); const active = (n && n.project) || (st0.recent && st0.recent[0]) || '';
+  if (cfgGet().projectFolders && names.clean(active)) { dir = path.join(dir, names.clean(active)); fs.mkdirSync(dir, { recursive: true }); }
+  const f = names.uniquePath(dir, n || {});
   fs.writeFileSync(f, await composed(job.revealed)); // the saved FILE shows regions as toggled (opened ones stay readable), the clipboard never does
   if (n && n.project) { // only the project NAME is remembered, never the image
     const st = readSettings(); st.recent = names.pushRecent(st.recent, n.project);
@@ -218,7 +224,7 @@ app.whenReady().then(async () => {
     const raw = fs.readFileSync(process.argv[u + 1]); const ev = (js) => preview.webContents.executeJavaScript(js); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const key = (k) => ev(`dispatchEvent(new KeyboardEvent('keydown',{key:'${k}',bubbles:true}))`);
     let bad = 0; const check = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) bad++; };
-    const files = () => fs.readdirSync(path.join(tmp, 'keyblur'));
+    const files = () => fs.readdirSync(path.join(tmp, 'keyblur'), { recursive: true }).filter((x) => x.endsWith('.png')); // project folders: files live in keyblur/<project>/
     for (const round of ['named', 'skipped', 'named again']) {
       await onHotkey(raw); while (!job || !job.ready) await wait(200); await wait(400);
       await key('Enter'); await wait(300);
@@ -229,7 +235,7 @@ app.whenReady().then(async () => {
       await wait(600);
     }
     const f = files().sort(); console.log(f);
-    check(f.length === 3, '3 files saved'); check(!f.some((x) => x.includes('(')), 'no (2) style names'); check(f.filter((x) => /^\d{4}-\d\d-\d\d \d\d-\d\d(-\d\d(-\d{3})?)?\.png$/.test(x)).length === 1, 'skipped one has timestamp only');
+    check(f.length === 3, '3 files saved'); check(f.every((x) => x.startsWith('My Project')), 'all three are inside the folder "My Project" (a skipped popup keeps the last project)'); check(!f.some((x) => x.includes('(')), 'no (2) style names'); const base = f.map((x) => path.basename(x)); check(base.filter((x) => /^\d{4}-\d\d-\d\d \d\d-\d\d(-\d\d(-\d{3})?)?\.png$/.test(x)).length === 1, 'skipped one has timestamp only');
     check(f.filter((x) => / My Project login bug\.png$/.test(x)).length === 2, 'named files: "<stamp> My Project login bug.png" (illegal chars removed)');
     check(JSON.parse(fs.readFileSync(path.join(tmp, 'ud', 'settings.json'), 'utf8')).recent[0] === 'My Project', 'project remembered');
     check(fs.statSync(path.join(tmp, 'keyblur', f[0])).size > 1000, 'file is a real image');

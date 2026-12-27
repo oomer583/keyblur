@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('kb', {
   edit: (d) => ipcRenderer.invoke('edit', d),
   copy: () => ipcRenderer.invoke('copy'),
   newShot: () => ipcRenderer.send('newshot'),
+  openFolder: () => ipcRenderer.send('open-folder'),
   settings: () => ipcRenderer.invoke('cfg-get'),
   setSettings: (s) => ipcRenderer.invoke('cfg-set', s),
   close: () => ipcRenderer.send('close'),
