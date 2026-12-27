@@ -74,6 +74,7 @@ async function cropClean(raw, data) { // cut the clean full-screen shot to the r
 }
 function getSelector() {
   if (selector) return selector;
+  require('./patch-selector')(); // must run before the library creates its overlay view (it reads preload.js then)
   const Screenshots = require('electron-screenshots');
   selector = new (Screenshots.default || Screenshots)({ singleWindow: true }); // library logs only when DEBUG=electron-screenshots is set
   // SECURITY: the library would write the RAW image to the clipboard on OK and to a file on Save. We cancel both and
@@ -211,7 +212,7 @@ app.whenReady().then(async () => {
     cleanShot = raw; const data = { display: { width: m.width, height: m.height }, bounds: { x: 0, y: 0, width: m.width, height: m.height } };
     const ab = drawn.buffer.slice(drawn.byteOffset, drawn.byteOffset + drawn.byteLength);
     const fakeSave = fs.readdirSync(tmp).length;
-    sel.emit('ok', { preventDefault() {} }, Buffer.from(drawn), data);
+    sel.emit('ok', { preventDefault() {} }, new Uint8Array(drawn), data); // the patched preload sends a Uint8Array, not a Buffer
     await wait(500); while (!job || !job.ready) await wait(200);
     check(job.regions.length === clean.regions.length, 'regions come from the CLEAN image (' + job.regions.length + ')');
     check(Buffer.from(job.raw).length > 1000 && !Buffer.from(job.raw).equals(raw), 'base image is the drawn one');
