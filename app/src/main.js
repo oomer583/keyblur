@@ -75,16 +75,20 @@ async function cropClean(raw, data) { // cut the clean full-screen shot to the r
 function getSelector() {
   if (selector) return selector;
   const Screenshots = require('electron-screenshots');
-  selector = new (Screenshots.default || Screenshots)({ singleWindow: true, logger: () => {} });
+  selector = new (Screenshots.default || Screenshots)({ singleWindow: true }); // library logs only when DEBUG=electron-screenshots is set
   // SECURITY: the library would write the RAW image to the clipboard on OK and to a file on Save. We cancel both and
   // send the image through keyblur's scan. The scan runs on the CLEAN crop, so drawings (arrows, text) can never hide a secret from it.
   const viaScan = async (e, buf, data) => {
     e.preventDefault();
+    console.log('keyblur: selection received,', buf && buf.length, 'bytes, bounds', JSON.stringify(data && data.bounds), 'display', JSON.stringify(data && data.display));
     const clean = cleanShot; cleanShot = null;
     try {
       await selector.endCapture();
+      console.log('keyblur: overlay closed, clean shot', clean ? 'yes' : 'NO');
       const crop = clean ? await cropClean(clean, data) : null;
+      console.log('keyblur: crop', crop ? 'ok' : 'failed (scanning the drawn image instead)');
       await onHotkey(crop || buf, crop ? buf : null);
+      console.log('keyblur: scan done');
     } catch (err) { console.error('keyblur HATA:', err); try { clipboard.writeText(''); } catch (_e) { /* ignore */ } }
   };
   selector.on('ok', viaScan);
@@ -93,6 +97,7 @@ function getSelector() {
   return selector;
 }
 const startSelect = async () => {
+  console.log('keyblur: opening selector');
   try { cleanShot = await captureScreen(); } catch (_e) { cleanShot = null; } // taken before the overlay is shown
   return getSelector().startCapture().catch((e) => { console.error('keyblur: selector failed, using full screen:', e); cleanShot = null; safe(); });
 };
