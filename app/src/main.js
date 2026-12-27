@@ -52,6 +52,7 @@ function showPreview() {
 let lastNote = null;
 function notify(body) {
   lastNote = new Notification({ title: 'keyblur', body });
+  lastNote.on('failed', (_e, err) => console.error('keyblur: notification failed:', err));
   lastNote.on('click', () => { if (preview && !preview.isDestroyed()) { preview.show(); preview.focus(); } });
   lastNote.show();
 }
@@ -105,7 +106,9 @@ ipcMain.handle('save', async (_e, n) => {
 ipcMain.on('close', () => { if (preview && !preview.isDestroyed()) preview.close(); job = null; });
 
 app.whenReady().then(async () => {
-  if (process.platform === 'win32') app.setAppUserModelId('com.oomer583.keyblur'); // Windows shows notifications only for apps with an id
+  // Windows shows notifications only for apps with an id. Running from source (npx electron .) has no installed shortcut,
+  // so Electron's docs say to use the exe path as the id there; a packaged app uses the real id.
+  if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'com.oomer583.keyblur' : process.execPath);
   // Privacy: keyblur never needs the network. Block every web request, and turn the spell checker off (it downloads a dictionary from Google).
   session.defaultSession.setSpellCheckerEnabled(false);
   session.defaultSession.setSpellCheckerLanguages([]);
