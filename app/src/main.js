@@ -98,6 +98,14 @@ function getSelector() {
     wc.on('render-process-gone', (_e, d) => console.error('keyblur overlay: render process gone', d && d.reason));
     wc.on('preload-error', (_e, f, err) => console.error('keyblur overlay: preload error', f, err));
   }
+  { // the overlay only SELECTS an area now: no drawing tools, no pixel magnifier, plain crosshair. Editing happens in the preview, after the blur.
+    const css = `.screenshots-operations-buttons .screenshots-button:not(:has(.icon-ok)):not(:has(.icon-cancel)){display:none!important}
+      .screenshots-operations-divider,.screenshots-option,.screenshots-sizecolor,.screenshots-magnifier{display:none!important}
+      body,.screenshots-background,.screenshots-background *{cursor:crosshair!important}`;
+    const wc = selector.$view.webContents;
+    const inject = () => wc.insertCSS(css).catch((e) => console.error('keyblur: overlay style failed', e.message));
+    wc.on('did-finish-load', inject); if (!wc.isLoading()) inject();
+  }
   selector.on('ok', viaScan);
   selector.on('save', viaScan); // Save button = same safe path (no raw file on disk)
   selector.on('cancel', () => { cleanShot = null; });
@@ -132,7 +140,7 @@ async function onHotkey(testRaw, annotated) {
     raw = await sharp(annotated).resize(m.width, m.height, { fit: 'fill' }).png().toBuffer();
     r.out = await redact(raw, r.regions, r.revealed);
   }
-  job = { raw, regions: r.regions, revealed: r.revealed, out: r.out, ready: true };
+  job = { raw, regions: r.regions, revealed: r.revealed, out: r.out, ready: true, edit: { ann: null, crop: null } };
   await clipboard.write([new ClipboardItem({ 'image/png': new Blob([r.out], { type: 'image/png' }) })]); // clipboard: ALWAYS all regions closed, whatever is toggled later (Electron 45: write() takes ClipboardItem[])
   notify(`Screenshot captured (${((Date.now() - t0) / 1000).toFixed(1)} s). The clipboard has the fully redacted image. Click to edit.`);
   if (preview && !preview.isDestroyed()) { preview.flashFrame(true); } // the taskbar button blinks until you open the window (the focus handler stops it)
@@ -149,11 +157,36 @@ ipcMain.handle('toggle', async (_e, id) => {
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 const readSettings = () => { try { return JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch (_e) { return {}; } };
 ipcMain.handle('recent', () => readSettings().recent || []);
+// The edited picture = (redacted base) + (drawing layer) + (crop). Drawings sit ABOVE the blur and the eraser only removes drawings,
+// so nothing the editor does can ever uncover a hidden region. The clipboard version always uses the base with ALL regions closed.
+async function composed(revealedSet) {
+  const sharp = require('sharp');
+  let img = await redact(job.raw, job.regions, revealedSet);
+  const m = await sharp(img).metadata(); const e = job.edit || {};
+  if (e.ann) { const ann = await sharp(e.ann).resize(m.width, m.height, { fit: 'fill' }).png().toBuffer(); img = await sharp(img).composite([{ input: ann }]).png().toBuffer(); }
+  if (e.crop) {
+    const c = e.crop; const left = Math.max(0, Math.min(m.width - 2, Math.round(c.x))), top = Math.max(0, Math.min(m.height - 2, Math.round(c.y)));
+    const width = Math.max(2, Math.min(m.width - left, Math.round(c.w))), height = Math.max(2, Math.min(m.height - top, Math.round(c.h)));
+    img = await sharp(img).extract({ left, top, width, height }).png().toBuffer();
+  }
+  return img;
+}
+const toClipboard = async () => { const b = await composed(new Set()); await clipboard.write([new ClipboardItem({ 'image/png': new Blob([b], { type: 'image/png' }) })]); };
+ipcMain.handle('edit', async (_e, d) => { // d = { ann: dataURL|null (drawing layer, natural size), crop: {x,y,w,h}|null }
+  if (!job || !job.ready) return false;
+  const ann = d && typeof d.ann === 'string' && d.ann.startsWith('data:image/png;base64,') ? Buffer.from(d.ann.slice(22), 'base64') : null;
+  const c = d && d.crop; const crop = c && [c.x, c.y, c.w, c.h].every(Number.isFinite) ? { x: c.x, y: c.y, w: c.w, h: c.h } : null;
+  job.edit = { ann, crop };
+  await toClipboard(); // like the Snipping Tool: every change is copied again
+  return true;
+});
+ipcMain.handle('copy', async () => { if (!job || !job.ready) return false; await toClipboard(); return true; });
+ipcMain.on('newshot', () => { if (preview && !preview.isDestroyed()) preview.hide(); setTimeout(() => startSelect(), 250); });
 ipcMain.handle('save', async (_e, n) => {
   if (!job || !job.ready) return null;
   // n = { project, topic } from the naming popup; null/empty = skipped (timestamp only)
   const f = names.uniquePath(outDir(), n || {});
-  fs.writeFileSync(f, job.out); // the saved FILE shows regions as toggled (opened ones stay readable), the clipboard never does
+  fs.writeFileSync(f, await composed(job.revealed)); // the saved FILE shows regions as toggled (opened ones stay readable), the clipboard never does
   if (n && n.project) { // only the project NAME is remembered, never the image
     const st = readSettings(); st.recent = names.pushRecent(st.recent, n.project);
     try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e) { /* not critical */ }
@@ -196,6 +229,41 @@ app.whenReady().then(async () => {
     check(JSON.parse(fs.readFileSync(path.join(tmp, 'ud', 'settings.json'), 'utf8')).recent[0] === 'My Project', 'project remembered');
     check(fs.statSync(path.join(tmp, 'keyblur', f[0])).size > 1000, 'file is a real image');
     console.log(bad ? 'UITEST FAILED' : 'UITEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
+  }
+  const et = process.argv.indexOf('--edittest'); // editor test: draw / erase / undo / crop through real pointer events, check the clipboard + that blur is never uncovered
+  if (et > 0) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-edit-')); app.setPath('pictures', tmp); app.setPath('userData', path.join(tmp, 'ud'));
+    const raw = fs.readFileSync(process.argv[et + 1]); const wait = (ms) => new Promise((r) => setTimeout(r, ms)); const sharp = require('sharp');
+    const ev = (js) => preview.webContents.executeJavaScript(js); let bad = 0; const check = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) bad++; };
+    await onHotkey(raw); while (!job || !job.ready) await wait(200); await wait(600);
+    const same = async (a, b) => { const A = await sharp(a).ensureAlpha().raw().toBuffer({ resolveWithObject: true }), B = await sharp(b).ensureAlpha().raw().toBuffer({ resolveWithObject: true }); return A.info.width === B.info.width && A.info.height === B.info.height && A.data.equals(B.data); };
+    const regionHidden = async (buf) => { const rg = job.regions[0]; const mt = await sharp(raw).metadata(); const left = Math.max(0, Math.round(rg.x0)), top = Math.max(0, Math.round(rg.y0)); const box = { left, top, width: Math.max(2, Math.min(mt.width - left, Math.round(rg.x1 - rg.x0))), height: Math.max(2, Math.min(mt.height - top, Math.round(rg.y1 - rg.y0))) }; console.log('  region box', JSON.stringify(box), 'clip', JSON.stringify((({ width, height }) => ({ width, height }))(await sharp(buf).metadata())), 'raw', mt.width, mt.height); const A = await sharp(buf).extract(box).removeAlpha().raw().toBuffer(), B = await sharp(raw).extract(box).removeAlpha().raw().toBuffer(); let d = 0; for (let i = 0; i < A.length; i++) d += Math.abs(A[i] - B[i]); return d / A.length > 8; };
+    const clipBuf = async () => { const it = await clipboard.read(); const bl = await it[0].getType('image/png'); return Buffer.from(await bl.arrayBuffer()); };
+    const ptr = (type, x, y) => ev(`document.getElementById('ann').dispatchEvent(new PointerEvent('${type}',{clientX:${x},clientY:${y},button:0,pointerId:7,bubbles:true}))`);
+    const rect = await ev("JSON.stringify(document.getElementById('ann').getBoundingClientRect())").then(JSON.parse);
+    const g = job.regions[0]; const k = rect.width / (await sharp(raw).metadata()).width;
+    const gx = rect.left + ((g.x0 + g.x1) / 2) * k, gy = rect.top + ((g.y0 + g.y1) / 2) * k;
+    check(job.regions.length > 0, 'has regions: ' + job.regions.length);
+    await ev("document.querySelector('[data-tool=pen]').click()");
+    await ptr('pointerdown', gx - 30, gy); await ptr('pointermove', gx, gy + 2); await ptr('pointermove', gx + 30, gy); await ptr('pointerup', gx + 30, gy); await wait(600);
+    check(!!job.edit.ann, 'pen stroke reached the main process');
+    const c1 = await clipBuf(); check(!c1.equals(job.out), 'clipboard now has the drawing');
+    check((await sharp(c1).metadata()).width === (await sharp(job.out).metadata()).width, 'drawing layer has the same size as the picture');
+    await ev("document.querySelector('[data-tool=eraser]').click()");
+    await ptr('pointerdown', gx, gy + 1); await ptr('pointerup', gx, gy + 1); await wait(600);
+    check(job.edit.ann === null, 'eraser removed the stroke');
+    const c2 = await clipBuf(); check(await regionHidden(c2) && (await sharp(c2).metadata()).width === (await sharp(job.out).metadata()).width, 'after erasing, the secret region is still blurred in the clipboard (eraser never uncovers it)');
+    await ev("document.getElementById('b-undo').click()"); await wait(600);
+    check(!!job.edit.ann, 'undo brings the stroke back');
+    await ev("document.getElementById('b-redo').click()"); await wait(600);
+    check(job.edit.ann === null, 'redo erases it again');
+    await ev("document.querySelector('[data-tool=crop]').click()");
+    await ptr('pointerdown', rect.left + 10, rect.top + 10); await ptr('pointermove', rect.left + 210, rect.top + 110); await ptr('pointerup', rect.left + 210, rect.top + 110); await wait(200);
+    await ev("document.getElementById('cropok').click()"); await wait(600);
+    const mm = await sharp(await clipBuf()).metadata(); check(!!job.edit.crop && mm.width < (await sharp(job.out).metadata()).width && mm.width > 50, 'crop shrinks the clipboard picture: ' + mm.width + 'x' + mm.height);
+    await ev("document.getElementById('cropreset').click()"); await wait(600); { const c3 = await clipBuf(); check((await sharp(c3).metadata()).width === (await sharp(job.out).metadata()).width && await regionHidden(c3), 'reset crop = full size again, region still blurred'); };
+    if (process.env.KB_SHOT) { await ev("document.querySelector('[data-tool=pen]').click()"); await ptr('pointerdown', gx - 80, gy - 40); await ptr('pointermove', gx + 60, gy - 20); await ptr('pointerup', gx + 60, gy - 20); await wait(500); const img = await preview.webContents.capturePage(); fs.writeFileSync(process.env.KB_SHOT, img.toPNG()); }
+    console.log(bad ? 'EDITTEST FAILED' : 'EDITTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
   }
   const st = process.argv.indexOf('--selecttest'); // selector test: fake the library's OK and SAVE events with a real image, check nothing raw leaks
   if (st > 0) {

@@ -22,30 +22,93 @@
  #card .row{display:flex;justify-content:space-between;align-items:center;margin-top:14px;color:#888;font-size:12px}
  @keyframes pulse{0%,100%{box-shadow:inset 0 0 0 0 rgba(255,70,60,0)}50%{box-shadow:inset 0 0 0 5px rgba(255,70,60,.95)}}
  #wrap.pulse{animation:pulse .8s ease-in-out infinite}
+ #tools{padding:6px 12px;display:flex;gap:6px;align-items:center;background:#2f2f2f;border-bottom:1px solid #1b1b1b;flex-wrap:wrap}
+ #tools button{background:#3a3a3a;padding:6px 11px;font-size:13px;border:1px solid transparent}
+ #tools button.on{background:#3b6ea5;border-color:#7fb0e6}
+ #tools button:disabled{background:#2a2a2a;color:#666}
+ #tools .sep{width:1px;height:22px;background:#555;margin:0 6px}
+ .sw{width:20px;height:20px;border-radius:50%;border:2px solid #555;padding:0!important;cursor:pointer;box-sizing:border-box}
+ .sw.on{border-color:#fff;box-shadow:0 0 0 2px #3b6ea5}
+ #tools input[type=range]{width:90px}
+ #stage{overflow:hidden}
+ #ann{position:absolute;left:0;top:0;pointer-events:none;touch-action:none}
+ #stage.draw #ann{pointer-events:auto;cursor:crosshair}
+ #stage.draw .eye{pointer-events:none}
+ #cropbox{position:absolute;display:none;border:2px solid #fff;box-sizing:border-box;box-shadow:0 0 0 9999px rgba(0,0,0,.55);pointer-events:none}
  #fog{position:absolute;inset:0;background:rgba(20,20,20,.97);display:flex;align-items:center;justify-content:center;font-size:22px}
 </style>
+<div id="tools">
+ <button id="b-new" title="New screenshot (Ctrl+N)">＋ New</button><span class="sep"></span>
+ <button class="tl" data-tool="pen" title="Pen">✏ Pen</button><button class="tl" data-tool="hl" title="Highlighter">🖍 Highlighter</button><button class="tl" data-tool="eraser" title="Eraser: removes drawings only, never the blur">⌫ Eraser</button><button class="tl" data-tool="crop" title="Crop">⛶ Crop</button>
+ <span id="cropbtns" style="display:none"><button id="cropok" title="Apply crop (Enter)">✓</button><button id="cropno" title="Cancel (Esc)">✕</button></span><button id="cropreset" style="display:none" title="Remove crop">Reset crop</button>
+ <span class="sep"></span><span id="sws"></span><input type="range" id="size" min="2" max="24" value="6" title="Size">
+ <span class="sep"></span><button id="b-undo" title="Undo (Ctrl+Z)" disabled>↶</button><button id="b-redo" title="Redo (Ctrl+Y)" disabled>↷</button>
+ <span class="sep"></span><button id="b-copy" title="Copy (Ctrl+C): always the fully redacted picture">⧉ Copy</button>
+</div>
 <div id="bar"><button id="copy" disabled>Save… (Enter)</button><button id="close">Close (Esc)</button><span id="msg">Scanning… the image is blurred until it is ready</span></div>
 <div id="ask"><div id="card"><h3>Name this screenshot</h3><label>Project</label><input id="proj" list="recent" autocomplete="off" placeholder="e.g. keyblur"><datalist id="recent"></datalist><label>Topic (optional)</label><input id="topic" autocomplete="off" placeholder="e.g. login bug"><div class="row"><span>Enter = save · Esc = skip naming</span><button id="go">Save</button></div></div></div>
-<div id="wrap"><div id="stage"><img id="img"></div><div id="fog">Scanning…</div></div>
+<div id="wrap"><div id="stage"><img id="img"><canvas id="ann"></canvas><div id="cropbox"></div></div><div id="fog">Scanning…</div></div>
 <script>
  const $=(i)=>document.getElementById(i); let regions=[], scale=1, revealed=new Set();
- function layout(){ const im=$('img'),w=$('wrap'); scale=Math.min(1,w.clientWidth/im.naturalWidth,w.clientHeight/im.naturalHeight); im.style.width=(im.naturalWidth*scale)+'px'; }
+ function layout(){ const im=$('img'),w=$('wrap'); scale=Math.min(1,w.clientWidth/im.naturalWidth,w.clientHeight/im.naturalHeight); im.style.width=(im.naturalWidth*scale)+'px'; sizeAnn(); placeCrop(); }
  function place(d){ const g=d._g; d.style.left=g.x0*scale+'px'; d.style.top=g.y0*scale+'px'; d.style.width=(g.x1-g.x0)*scale+'px'; d.style.height=(g.y1-g.y0)*scale+'px'; }
  addEventListener('resize',()=>{ if(!$('img').naturalWidth) return; layout(); document.querySelectorAll('.eye').forEach(place); });
  kb.onScanning(()=>{ $('fog').style.display='flex'; $('copy').disabled=true; $('msg').textContent='Scanning… the clipboard only holds a "scanning" text for now'; });
  // The red pulse means "a new capture is here". It keeps going until the person touches the window (mouse, key or click).
 let seenTimer=null;
 function armSeen(){ clearTimeout(seenTimer); seenTimer=setTimeout(()=>{ const stop=()=>{ $('wrap').classList.remove('pulse'); ['mousedown','keydown','wheel'].forEach(t=>window.removeEventListener(t,stop,true)); window.removeEventListener('mousemove',move,true); }; let moved=0; const move=()=>{ if(++moved>6) stop(); }; ['mousedown','keydown','wheel'].forEach(t=>window.addEventListener(t,stop,true)); window.addEventListener('mousemove',move,true); },1200); }
-kb.onReady(({image,regions:r})=>{ regions=r; $('wrap').classList.remove('pulse'); void $('wrap').offsetWidth; $('wrap').classList.add('pulse'); armSeen(); $('img').src=image; $('fog').style.display='none'; $('copy').disabled=false;
+kb.onReady(({image,regions:r})=>{ regions=r; revealed=new Set(); resetEditor(); $('wrap').classList.remove('pulse'); void $('wrap').offsetWidth; $('wrap').classList.add('pulse'); armSeen(); $('img').src=image; $('fog').style.display='none'; $('copy').disabled=false;
    $('msg').textContent=r.length? r.length+' region(s) hidden. Hover a region: an eye appears, click = show/hide. Clipboard: always fully redacted. Save: exactly as you see it here (regions you opened stay open).' : 'No secrets found. The clipboard has the original screenshot.';
    $('img').onload=()=>{ layout(); document.querySelectorAll('.eye').forEach(e=>e.remove());
-     regions.forEach(g=>{ const d=document.createElement('div'); d.className='eye'; d._g=g; place(d); d.innerHTML='<span>👁</span>';
+     regions.forEach(g=>{ const d=document.createElement('div'); d.className='eye'+(revealed.has(g.id)?' rev':''); d._g=g; place(d); d.innerHTML='<span>👁</span>';
        d.onclick=async()=>{ $('img').src=await kb.toggle(g.id); d.classList.toggle('rev'); revealed.has(g.id)?revealed.delete(g.id):revealed.add(g.id); }; $('stage').appendChild(d); }); }; });
+
+// ---------- editor: drawings live in their own transparent layer ABOVE the blur ----------
+const ann=$('ann'), actx=ann.getContext('2d'), hlTmp=document.createElement('canvas');
+let tool=null, color='#ff3b30', strokes=[], undoSt=[], redoSt=[], cur=null, crop=null, pend=null, dragging=false, changed=false;
+const COLORS=['#ff3b30','#ffcc00','#34c759','#0a84ff','#ffffff','#000000'];
+$('sws').innerHTML=COLORS.map(c=>'<button class="sw'+(c===color?' on':'')+'" data-c="'+c+'" style="background:'+c+'"></button>').join('');
+const lw=()=>{ const v=+$('size').value*Math.max(1,(ann.width||1200)/1200); return tool==='hl'?v*3:v; };
+function sizeAnn(){ const im=$('img'); if(!im.naturalWidth) return; if(ann.width!==im.naturalWidth||ann.height!==im.naturalHeight){ ann.width=im.naturalWidth; ann.height=im.naturalHeight; hlTmp.width=ann.width; hlTmp.height=ann.height; }
+  ann.style.width=im.style.width; ann.style.height=(im.naturalHeight*scale)+'px'; render(); }
+function path(c,pts){ c.beginPath(); c.moveTo(pts[0][0],pts[0][1]); if(pts.length===1) c.lineTo(pts[0][0]+.01,pts[0][1]); for(let i=1;i<pts.length;i++) c.lineTo(pts[i][0],pts[i][1]); c.stroke(); }
+function render(){ actx.clearRect(0,0,ann.width,ann.height);
+  for(const st of strokes){
+    if(st.t==='pen'){ actx.globalAlpha=1; actx.strokeStyle=st.c; actx.lineWidth=st.w; actx.lineCap='round'; actx.lineJoin='round'; path(actx,st.p); }
+    else { const t=hlTmp.getContext('2d'); t.clearRect(0,0,hlTmp.width,hlTmp.height); t.strokeStyle=st.c; t.lineWidth=st.w; t.lineCap='butt'; t.lineJoin='round'; path(t,st.p); actx.globalAlpha=.4; actx.drawImage(hlTmp,0,0); actx.globalAlpha=1; } } }
+function pt(e){ const r=ann.getBoundingClientRect(); return [(e.clientX-r.left)*ann.width/r.width,(e.clientY-r.top)*ann.height/r.height]; }
+function snap(){ undoSt.push(JSON.stringify(strokes)); if(undoSt.length>100) undoSt.shift(); redoSt=[]; btns(); }
+function btns(){ $('b-undo').disabled=!undoSt.length; $('b-redo').disabled=!redoSt.length; $('cropreset').style.display=crop?'':'none'; }
+let ct=null; function commit(){ clearTimeout(ct); ct=setTimeout(()=>kb.edit({ann:strokes.length?ann.toDataURL('image/png'):null,crop}),150); }
+function setTool(t){ tool=(tool===t)?null:t; document.querySelectorAll('.tl').forEach(b=>b.classList.toggle('on',b.dataset.tool===tool)); $('stage').classList.toggle('draw',!!tool); if(tool!=='crop') cancelPend(); }
+document.querySelectorAll('.tl').forEach(b=>b.onclick=()=>setTool(b.dataset.tool));
+$('sws').onclick=(e)=>{ const c=e.target.dataset&&e.target.dataset.c; if(!c) return; color=c; document.querySelectorAll('.sw').forEach(b=>b.classList.toggle('on',b.dataset.c===c)); if(tool==='eraser'||tool==='crop'||!tool) setTool('pen'); };
+function eraseAt(p){ const r=lw()*1.5+10; const keep=strokes.filter(st=>!st.p.some(q=>Math.hypot(q[0]-p[0],q[1]-p[1])<r+st.w/2)); if(keep.length!==strokes.length){ if(!changed){ snap(); changed=true; } strokes=keep; render(); } }
+ann.addEventListener('pointerdown',(e)=>{ if(!tool||e.button!==0) return; try{ ann.setPointerCapture(e.pointerId); }catch(_e){} dragging=true; changed=false; const p=pt(e);
+  if(tool==='pen'||tool==='hl'){ snap(); changed=true; cur={t:tool,c:color,w:lw(),p:[p]}; strokes.push(cur); render(); }
+  else if(tool==='eraser'){ eraseAt(p); }
+  else if(tool==='crop'){ pend={x0:p[0],y0:p[1],x1:p[0],y1:p[1]}; $('cropbtns').style.display='none'; placeCrop(); } });
+ann.addEventListener('pointermove',(e)=>{ if(!dragging) return; const p=pt(e);
+  if(cur){ cur.p.push(p); render(); } else if(tool==='eraser'){ eraseAt(p); } else if(tool==='crop'&&pend){ pend.x1=Math.max(0,Math.min(ann.width,p[0])); pend.y1=Math.max(0,Math.min(ann.height,p[1])); placeCrop(); } });
+const endDrag=()=>{ if(!dragging) return; dragging=false; if(cur){ cur=null; } if(tool==='crop'&&pend){ if(Math.abs(pend.x1-pend.x0)>8&&Math.abs(pend.y1-pend.y0)>8) $('cropbtns').style.display=''; else cancelPend(); } if(changed){ commit(); } btns(); };
+ann.addEventListener('pointerup',endDrag); ann.addEventListener('pointercancel',endDrag);
+function rectOf(r){ return {x:Math.min(r.x0,r.x1),y:Math.min(r.y0,r.y1),w:Math.abs(r.x1-r.x0),h:Math.abs(r.y1-r.y0)}; }
+function placeCrop(){ const b=$('cropbox'); const c=pend?rectOf(pend):crop; if(!c||!ann.width){ b.style.display='none'; return; } const k=ann.getBoundingClientRect().width/ann.width||scale; b.style.display='block'; b.style.left=c.x*k+'px'; b.style.top=c.y*k+'px'; b.style.width=c.w*k+'px'; b.style.height=c.h*k+'px'; }
+function cancelPend(){ pend=null; $('cropbtns').style.display='none'; placeCrop(); }
+$('cropok').onclick=()=>{ if(!pend) return; const c=rectOf(pend); crop={x:Math.round(c.x),y:Math.round(c.y),w:Math.round(c.w),h:Math.round(c.h)}; pend=null; $('cropbtns').style.display='none'; placeCrop(); btns(); commit(); setTool(null); };
+$('cropno').onclick=cancelPend; $('cropreset').onclick=()=>{ crop=null; placeCrop(); btns(); commit(); };
+function undo(){ if(!undoSt.length) return; redoSt.push(JSON.stringify(strokes)); strokes=JSON.parse(undoSt.pop()); render(); btns(); commit(); }
+function redo(){ if(!redoSt.length) return; undoSt.push(JSON.stringify(strokes)); strokes=JSON.parse(redoSt.pop()); render(); btns(); commit(); }
+$('b-undo').onclick=undo; $('b-redo').onclick=redo; $('b-copy').onclick=async()=>{ clearTimeout(ct); await kb.edit({ann:strokes.length?ann.toDataURL('image/png'):null,crop}); $('msg').textContent='Copied (fully redacted).'; };
+$('b-new').onclick=()=>kb.newShot();
+function resetEditor(){ strokes=[]; undoSt=[]; redoSt=[]; cur=null; crop=null; pend=null; if(tool) setTool(tool); $('cropbtns').style.display='none'; placeCrop(); render(); btns(); }
  let asking=false;
  async function openAsk(){ if($('copy').disabled||asking) return; asking=true; const r=await kb.recent(); $('recent').innerHTML=r.map(x=>'<option value="'+x.replace(/"/g,'&quot;')+'">').join(''); $('proj').value=r[0]||''; $('topic').value=''; $('ask').style.display='flex'; $('proj').focus(); $('proj').select(); }
  async function finish(named){ asking=false; $('ask').style.display='none'; await kb.save(named?{project:$('proj').value,topic:$('topic').value}:null); kb.close(); }
  $('copy').onclick=openAsk; $('go').onclick=()=>finish(true); $('close').onclick=()=>kb.close();
  addEventListener('keydown',e=>{
+   if(!asking&&(e.ctrlKey||e.metaKey)){ const k=e.key.toLowerCase(); if(k==='z'&&!e.shiftKey){ e.preventDefault(); undo(); return; } if(k==='y'||(k==='z'&&e.shiftKey)){ e.preventDefault(); redo(); return; } if(k==='c'){ e.preventDefault(); $('b-copy').click(); return; } if(k==='n'){ e.preventDefault(); kb.newShot(); return; } }
+   if(!asking&&pend){ if(e.key==='Enter'){ e.preventDefault(); $('cropok').click(); return; } if(e.key==='Escape'){ e.preventDefault(); cancelPend(); return; } }
    if(asking){ if(e.key==='Enter'){ e.preventDefault(); finish(true); } else if(e.key==='Escape'){ e.preventDefault(); finish(false); } return; }
    if(e.key==='Enter') openAsk(); if(e.key==='Escape') kb.close(); });
 </script>
