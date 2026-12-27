@@ -75,6 +75,9 @@ function isPlainUrlPath(line, idx, tok) {
   if (!tok.includes('/')) return false;
   const run = (line.slice(0, idx).match(/\S*$/) || [''])[0] + tok;
   if (!/^[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^@\s]*$/.test(run) && !/^[\w.\-]+\.[a-z]{2,}\//i.test(run)) return false;
+  // owner and repository names on code hosts are public names, not secrets, however random they look (secrets there are keys like ghp_..., caught by their own rules).
+  // gist.github.com is NOT included: a "secret gist" is protected only by its address.
+  if (/^(?:[A-Za-z][A-Za-z0-9+.\-]*:\/\/)?(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|huggingface\.co)\/[^\s?#]*$/i.test(run)) return true;
   return tok.split(/[\/\-._]/).every((seg) => seg.length < 8 || shannon(seg) < 3.1 || /^[A-Za-z]+$/.test(seg));
 }
 
