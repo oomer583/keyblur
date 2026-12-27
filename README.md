@@ -1,6 +1,6 @@
 # 🔒 keyblur
 
-Take a screenshot, and keyblur hides the secrets in it (API keys, tokens, passwords, database URLs) **before** the image reaches your clipboard or your disk. Everything runs on your computer. Nothing is uploaded, and the code has no network access.
+Take a screenshot, and keyblur hides the secrets in it (API keys, tokens, passwords, database URLs) **before** the image reaches your clipboard or your disk. Everything runs on your computer. Nothing is uploaded: the app blocks every web request, and an Electron net-log of a full run (`--log-net-log`) shows zero network requests.
 
 **Status: v0.1, the redaction engine works on Windows. It is not a finished product** (see [Known limits](#-known-limits)).
 
@@ -8,7 +8,7 @@ Take a screenshot, and keyblur hides the secrets in it (API keys, tokens, passwo
 1. Press **PrintScreen** (backup: **Ctrl+Shift+K**).
 2. keyblur captures the screen itself. The raw screenshot is never written to disk or to the clipboard. While it scans, the clipboard holds only a short placeholder text.
 3. Local OCR reads the screen, rules find the secrets, and a preview opens with every hidden region marked.
-4. **Ctrl+V** pastes the fully redacted image (with a small "Captured by Keyblur" mark). **Save** writes a PNG to `Pictures/keyblur`.
+4. **Ctrl+V** pastes the fully redacted image (with a small "Captured by Keyblur" mark). **Save** asks for a project name (Enter = use it, Esc = skip naming) and writes `date time project topic.png` to `Pictures/keyblur`. Only the project name is remembered, never the image.
 
 Hover a region and an eye icon appears: click it to show or hide that one region. The clipboard always stays fully hidden, a saved file shows the regions as you left them.
 
@@ -52,6 +52,8 @@ It handles dark and light themes, coloured chat bubbles, selected rows, secrets 
 node app/test/parity.js <folder with png files>     # detection benchmark
 FAKES=<file> node app/test/redact_test.js a.png b.png  # leak, independence and reveal tests
 npx electron . --no-sandbox --selftest in.png out.png  # inside app/: Electron end-to-end check
+node app/test/names_test.js                            # file naming rules
+npx electron . --no-sandbox --uitest in.png            # inside app/: drives the naming popup with real key events (needs a display, e.g. xvfb-run)
 ```
 `KEYBLUR_RAW_DIR=<folder>` saves the raw capture for testing. **Test mode only, use fake secrets.** `KEYBLUR_NO_WATERMARK=1` turns the mark off.
 

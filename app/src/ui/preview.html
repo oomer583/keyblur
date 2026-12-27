@@ -13,9 +13,17 @@
  .eye span{display:none;position:absolute;right:2px;top:-22px;background:#ffcc00;color:#000;border-radius:4px;padding:1px 6px;font-size:12px}
  .eye:hover span{display:block}
  #msg{flex:1}
+ #ask{position:absolute;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:5}
+ #card{background:#2b2b2b;border:1px solid #444;border-radius:10px;padding:18px 20px;width:360px;box-shadow:0 8px 30px #0008}
+ #card h3{margin:0 0 12px;font-size:15px}
+ #card label{display:block;font-size:12px;color:#aaa;margin:10px 0 4px}
+ #card input{width:100%;box-sizing:border-box;background:#1b1b1b;color:#eee;border:1px solid #555;border-radius:6px;padding:8px 10px;font-size:14px}
+ #card input:focus{outline:none;border-color:#3b6ea5}
+ #card .row{display:flex;justify-content:space-between;align-items:center;margin-top:14px;color:#888;font-size:12px}
  #fog{position:absolute;inset:0;background:rgba(20,20,20,.97);display:flex;align-items:center;justify-content:center;font-size:22px}
 </style>
-<div id="bar"><button id="copy" disabled>Save + Close (Enter)</button><button id="close">Close (Esc)</button><span id="msg">Scanning… the image is blurred until it is ready</span></div>
+<div id="bar"><button id="copy" disabled>Save… (Enter)</button><button id="close">Close (Esc)</button><span id="msg">Scanning… the image is blurred until it is ready</span></div>
+<div id="ask"><div id="card"><h3>Name this screenshot</h3><label>Project</label><input id="proj" list="recent" autocomplete="off" placeholder="e.g. keyblur"><datalist id="recent"></datalist><label>Topic (optional)</label><input id="topic" autocomplete="off" placeholder="e.g. login bug"><div class="row"><span>Enter = save · Esc = skip naming</span><button id="go">Save</button></div></div></div>
 <div id="wrap"><div id="stage"><img id="img"></div><div id="fog">Scanning…</div></div>
 <script>
  const $=(i)=>document.getElementById(i); let regions=[], scale=1, revealed=new Set();
@@ -28,6 +36,11 @@
    $('img').onload=()=>{ layout(); document.querySelectorAll('.eye').forEach(e=>e.remove());
      regions.forEach(g=>{ const d=document.createElement('div'); d.className='eye'; d._g=g; place(d); d.innerHTML='<span>👁</span>';
        d.onclick=async()=>{ $('img').src=await kb.toggle(g.id); d.classList.toggle('rev'); revealed.has(g.id)?revealed.delete(g.id):revealed.add(g.id); }; $('stage').appendChild(d); }); }; });
- $('copy').onclick=async()=>{ await kb.save(); kb.close(); }; $('close').onclick=()=>kb.close();
- addEventListener('keydown',async e=>{ if(e.key==='Enter'&&!$('copy').disabled){ await kb.save(); kb.close(); } if(e.key==='Escape') kb.close(); });
+ let asking=false;
+ async function openAsk(){ if($('copy').disabled||asking) return; asking=true; const r=await kb.recent(); $('recent').innerHTML=r.map(x=>'<option value="'+x.replace(/"/g,'&quot;')+'">').join(''); $('proj').value=r[0]||''; $('topic').value=''; $('ask').style.display='flex'; $('proj').focus(); $('proj').select(); }
+ async function finish(named){ asking=false; $('ask').style.display='none'; await kb.save(named?{project:$('proj').value,topic:$('topic').value}:null); kb.close(); }
+ $('copy').onclick=openAsk; $('go').onclick=()=>finish(true); $('close').onclick=()=>kb.close();
+ addEventListener('keydown',e=>{
+   if(asking){ if(e.key==='Enter'){ e.preventDefault(); finish(true); } else if(e.key==='Escape'){ e.preventDefault(); finish(false); } return; }
+   if(e.key==='Enter') openAsk(); if(e.key==='Escape') kb.close(); });
 </script>

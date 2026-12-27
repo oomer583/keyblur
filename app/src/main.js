@@ -1,7 +1,7 @@
 'use strict';
 // keyblur main process: global hotkey -> capture the screen -> scan locally -> auto-copy the REDACTED image.
 // The raw screenshot is never written to disk or to the clipboard. All work is local, nothing uses the network.
-const { app, BrowserWindow, globalShortcut, desktopCapturer, screen, clipboard, ClipboardItem, nativeImage, ipcMain, Tray, Menu, Notification } = require('electron');
+const { app, session, BrowserWindow, globalShortcut, desktopCapturer, screen, clipboard, ClipboardItem, nativeImage, ipcMain, Tray, Menu, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -9,6 +9,7 @@ const { createOcr } = require('./ocr');
 const { detectFromLines } = require('./detect');
 const { redact: redactRaw, mergeBoxes } = require('./redact');
 const { watermark } = require('./watermark');
+const names = require('./names');
 const redact = async (...a) => watermark(await redactRaw(...a));
 
 const PLACEHOLDER = 'keyblur: scanning… (the image is not ready yet)';
@@ -40,18 +41,18 @@ async function scan(raw) {
 
 function showPreview() {
   if (preview && !preview.isDestroyed()) { preview.focus(); return; }
-  preview = new BrowserWindow({ width: 1100, height: 720, title: 'keyblur', webPreferences: { preload: path.join(__dirname, 'ui', 'preload.js'), contextIsolation: true, sandbox: false } });
+  preview = new BrowserWindow({ width: 1100, height: 720, title: 'keyblur', webPreferences: { preload: path.join(__dirname, 'ui', 'preload.js'), contextIsolation: true, sandbox: false, spellcheck: false } });
   preview.setMenuBarVisibility(false);
   preview.loadFile(path.join(__dirname, 'ui', 'preview.html'));
   preview.on('closed', () => { preview = null; });
 }
 
 const safe = () => onHotkey().catch((e) => { console.error("keyblur HATA:", e); try { clipboard.writeText(""); } catch {} });
-async function onHotkey() {
-  if (preview && !preview.isDestroyed()) preview.hide(); // never capture our own window
-  await new Promise((r) => setTimeout(r, 150));
+async function onHotkey(testRaw) {
+  if (!testRaw && preview && !preview.isDestroyed()) preview.hide(); // never capture our own window
+  if (!testRaw) await new Promise((r) => setTimeout(r, 150));
   let raw;
-  try { raw = await captureScreen(); } catch (e) { new Notification({ title: 'keyblur', body: 'Could not capture the screen: ' + e.message }).show(); return; }
+  try { raw = testRaw || await captureScreen(); } catch (e) { new Notification({ title: 'keyblur', body: 'Could not capture the screen: ' + e.message }).show(); return; }
   if (process.env.KEYBLUR_RAW_DIR) { // TEST MODE ONLY: keep the raw capture so the detector can be evaluated offline (use FAKE secrets only)
     try { fs.mkdirSync(process.env.KEYBLUR_RAW_DIR, { recursive: true }); fs.writeFileSync(path.join(process.env.KEYBLUR_RAW_DIR, 'raw-' + stamp() + '.png'), raw); } catch (e) { console.error(e); }
   }
@@ -77,18 +78,54 @@ ipcMain.handle('toggle', async (_e, id) => {
   // the clipboard is NOT touched here: it always holds the fully redacted image (copy = for pasting into chats/AI)
   return 'data:image/png;base64,' + job.out.toString('base64');
 });
-ipcMain.handle('save', async () => {
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+const readSettings = () => { try { return JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch (_e) { return {}; } };
+ipcMain.handle('recent', () => readSettings().recent || []);
+ipcMain.handle('save', async (_e, n) => {
   if (!job || !job.ready) return null;
-  const f = path.join(outDir(), stamp() + '.png');
+  // n = { project, topic } from the naming popup; null/empty = skipped (timestamp only)
+  const f = names.uniquePath(outDir(), names.fileName(n || {}));
   fs.writeFileSync(f, job.out); // the saved FILE shows regions as toggled (opened ones stay readable), the clipboard never does
+  if (n && n.project) { // only the project NAME is remembered, never the image
+    const st = readSettings(); st.recent = names.pushRecent(st.recent, n.project);
+    try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e) { /* not critical */ }
+  }
   return f;
 });
 ipcMain.on('close', () => { if (preview && !preview.isDestroyed()) preview.close(); job = null; });
 
 app.whenReady().then(async () => {
+  // Privacy: keyblur never needs the network. Block every web request, and turn the spell checker off (it downloads a dictionary from Google).
+  session.defaultSession.setSpellCheckerEnabled(false);
+  session.defaultSession.setSpellCheckerLanguages([]);
+  session.defaultSession.setSpellCheckerDictionaryDownloadURL('http://127.0.0.1:9/'); // even if something asks for a dictionary, it goes nowhere
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*', 'ftp://*/*'] }, (_d, cb) => cb({ cancel: true }));
   // Self-test without a screen: node_modules/.bin/electron . --selftest <image.png> <out.png>
   const i = process.argv.indexOf('--selftest');
   console.log('app ready'); ocr = await createOcr(); console.log('ocr created');
+  const u = process.argv.indexOf('--uitest'); // UI test: scan an image, drive the naming popup with real key events, check the saved files
+  if (u > 0) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-ui-')); app.setPath('pictures', tmp); app.setPath('userData', path.join(tmp, 'ud'));
+    const raw = fs.readFileSync(process.argv[u + 1]); const ev = (js) => preview.webContents.executeJavaScript(js); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const key = (k) => ev(`dispatchEvent(new KeyboardEvent('keydown',{key:'${k}',bubbles:true}))`);
+    let bad = 0; const check = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) bad++; };
+    const files = () => fs.readdirSync(path.join(tmp, 'keyblur'));
+    for (const round of ['named', 'skipped', 'named again']) {
+      await onHotkey(raw); while (!job || !job.ready) await wait(200); await wait(400);
+      await key('Enter'); await wait(300);
+      check(await ev("getComputedStyle(document.getElementById('ask')).display") === 'flex', round + ': popup opens on Enter');
+      if (round === 'skipped') { await key('Escape'); } else {
+        if (round === 'named again') check(await ev("document.getElementById('proj').value") === 'My Project', 'last project is prefilled');
+        await ev("document.getElementById('proj').value='My Project';document.getElementById('topic').value='login: bug?'"); await key('Enter'); }
+      await wait(600);
+    }
+    const f = files().sort(); console.log(f);
+    check(f.length === 3, '3 files saved'); check(f.filter((x) => /^\d{4}-\d\d-\d\d \d\d-\d\d-\d\d( \(\d\))?\.png$/.test(x)).length === 1, 'skipped one has timestamp only');
+    check(f.filter((x) => / My Project login bug( \(\d\))?\.png$/.test(x)).length === 2, 'named files: "<stamp> My Project login bug.png" (illegal chars removed)');
+    check(JSON.parse(fs.readFileSync(path.join(tmp, 'ud', 'settings.json'), 'utf8')).recent[0] === 'My Project', 'project remembered');
+    check(fs.statSync(path.join(tmp, 'keyblur', f[0])).size > 1000, 'file is a real image');
+    console.log(bad ? 'UITEST FAILED' : 'UITEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
+  }
   if (i > 0) {
     const t = Date.now();
     const r = await scan(fs.readFileSync(process.argv[i + 1]));
