@@ -40,8 +40,8 @@ async function scan(raw) {
 }
 
 function showPreview() {
-  if (preview && !preview.isDestroyed()) { preview.focus(); return; }
-  preview = new BrowserWindow({ width: 1100, height: 720, title: 'keyblur', webPreferences: { preload: path.join(__dirname, 'ui', 'preload.js'), contextIsolation: true, sandbox: false, spellcheck: false } });
+  if (preview && !preview.isDestroyed()) return; // already open: the caller shows it without taking focus
+  preview = new BrowserWindow({ width: 1100, height: 720, show: false, title: 'keyblur', webPreferences: { preload: path.join(__dirname, 'ui', 'preload.js'), contextIsolation: true, sandbox: false, spellcheck: false } });
   preview.setMenuBarVisibility(false);
   preview.loadFile(path.join(__dirname, 'ui', 'preview.html'));
   preview.on('focus', () => preview.flashFrame(false));
@@ -69,7 +69,7 @@ async function onHotkey(testRaw) {
   clipboard.writeText(PLACEHOLDER); // a paste before the scan ends gives this text, never the raw screenshot
   job = { raw, regions: [], revealed: new Set(), out: null, ready: false };
   showPreview();
-  preview.show();
+  preview.showInactive(); // like the Windows Snipping Tool: you stay in the app you were using, the window waits for you
   const send = (ch, ...a) => { if (preview && !preview.isDestroyed()) preview.webContents.send(ch, ...a); };
   preview.webContents.once('did-finish-load', () => send('scanning'));
   send('scanning');
@@ -78,7 +78,7 @@ async function onHotkey(testRaw) {
   job = { raw, regions: r.regions, revealed: r.revealed, out: r.out, ready: true };
   await clipboard.write([new ClipboardItem({ 'image/png': new Blob([r.out], { type: 'image/png' }) })]); // clipboard: ALWAYS all regions closed, whatever is toggled later (Electron 45: write() takes ClipboardItem[])
   notify(`Screenshot captured (${((Date.now() - t0) / 1000).toFixed(1)} s). The clipboard has the fully redacted image. Click to edit.`);
-  if (preview && !preview.isDestroyed()) { preview.flashFrame(true); setTimeout(() => { if (preview && !preview.isDestroyed()) preview.flashFrame(false); }, 2500); } // the taskbar button blinks for a moment, like other Windows apps
+  if (preview && !preview.isDestroyed()) { preview.flashFrame(true); } // the taskbar button blinks until you open the window (the focus handler stops it)
   send('ready', { image: 'data:image/png;base64,' + r.out.toString('base64'), regions: r.regions.map(({ id, x0, y0, x1, y1 }) => ({ id, x0, y0, x1, y1 })) });
 }
 
