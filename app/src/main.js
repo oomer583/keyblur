@@ -41,7 +41,7 @@ async function scan(raw) {
 
 function showPreview() {
   if (preview && !preview.isDestroyed()) return; // already open: the caller shows it without taking focus
-  preview = new BrowserWindow({ width: 1100, height: 720, show: false, title: 'keyblur', webPreferences: { preload: path.join(__dirname, 'ui', 'preload.js'), contextIsolation: true, sandbox: false, spellcheck: false } });
+  preview = new BrowserWindow({ width: 1100, height: 720, show: false, title: 'keyblur', icon: path.join(__dirname, '..', 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon-256.png'), webPreferences: { preload: path.join(__dirname, 'ui', 'preload.js'), contextIsolation: true, sandbox: false, spellcheck: false } });
   preview.setMenuBarVisibility(false);
   preview.loadFile(path.join(__dirname, 'ui', 'preview.html'));
   preview.on('focus', () => preview.flashFrame(false));
@@ -307,7 +307,7 @@ app.whenReady().then(async () => {
   const ok = globalShortcut.register('PrintScreen', startFlow);
   globalShortcut.register('CommandOrControl+Shift+K', startFlow); // backup if Windows keeps PrintScreen for Snipping Tool
   globalShortcut.register('CommandOrControl+Shift+F', safe); // old behaviour: whole screen at once, no selection
-  tray = new Tray(nativeImage.createEmpty());
+  tray = new Tray(nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'icon-32.png')));
   tray.setToolTip('keyblur');
   tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Capture now (PrintScreen / Ctrl+Shift+K)', click: startFlow }, { label: 'Quit', click: () => app.quit() }]));
   console.log('keyblur ready. PrintScreen registered:', ok);
