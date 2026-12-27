@@ -181,7 +181,12 @@ ipcMain.handle('edit', async (_e, d) => { // d = { ann: dataURL|null (drawing la
   return true;
 });
 ipcMain.handle('copy', async () => { if (!job || !job.ready) return false; await toClipboard(); return true; });
-ipcMain.on('newshot', () => { if (preview && !preview.isDestroyed()) preview.hide(); setTimeout(() => startSelect(), 250); });
+// capture mode (rectangle / full screen) and delay are remembered like in the Snipping Tool; the hotkeys follow them
+const cfgGet = () => { const st = readSettings(); return { mode: st.mode === 'full' ? 'full' : 'rect', delay: [0, 3, 5, 10].includes(st.delay) ? st.delay : 0 }; };
+ipcMain.handle('cfg-get', () => cfgGet());
+ipcMain.handle('cfg-set', (_e, c) => { const st = readSettings(); st.mode = c && c.mode === 'full' ? 'full' : 'rect'; st.delay = c && [0, 3, 5, 10].includes(c.delay) ? c.delay : 0; try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e2) { /* not critical */ } return cfgGet(); });
+async function startFlow() { const c = cfgGet(); if (c.delay) await new Promise((r) => setTimeout(r, c.delay * 1000)); return c.mode === 'full' ? safe() : startSelect(); }
+ipcMain.on('newshot', () => { if (preview && !preview.isDestroyed()) preview.hide(); setTimeout(() => startFlow(), 250); });
 ipcMain.handle('save', async (_e, n) => {
   if (!job || !job.ready) return null;
   // n = { project, topic } from the naming popup; null/empty = skipped (timestamp only)
@@ -299,12 +304,12 @@ app.whenReady().then(async () => {
     console.log(`SELFTEST ok regions=${r.regions.length} ms=${Date.now() - t} electron=${process.versions.electron}`);
     await ocr.close(); app.quit(); return;
   }
-  const ok = globalShortcut.register('PrintScreen', startSelect);
-  globalShortcut.register('CommandOrControl+Shift+K', startSelect); // backup if Windows keeps PrintScreen for Snipping Tool
+  const ok = globalShortcut.register('PrintScreen', startFlow);
+  globalShortcut.register('CommandOrControl+Shift+K', startFlow); // backup if Windows keeps PrintScreen for Snipping Tool
   globalShortcut.register('CommandOrControl+Shift+F', safe); // old behaviour: whole screen at once, no selection
   tray = new Tray(nativeImage.createEmpty());
   tray.setToolTip('keyblur');
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Capture now (PrintScreen / Ctrl+Shift+K)', click: startSelect }, { label: 'Quit', click: () => app.quit() }]));
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Capture now (PrintScreen / Ctrl+Shift+K)', click: startFlow }, { label: 'Quit', click: () => app.quit() }]));
   console.log('keyblur ready. PrintScreen registered:', ok);
 });
 app.on('window-all-closed', (e) => e.preventDefault()); // live in the tray
