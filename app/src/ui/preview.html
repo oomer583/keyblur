@@ -20,6 +20,8 @@
  #card input{width:100%;box-sizing:border-box;background:#1b1b1b;color:#eee;border:1px solid #555;border-radius:6px;padding:8px 10px;font-size:14px}
  #card input:focus{outline:none;border-color:#3b6ea5}
  #card .row{display:flex;justify-content:space-between;align-items:center;margin-top:14px;color:#888;font-size:12px}
+ @keyframes pulse{0%,100%{box-shadow:inset 0 0 0 0 rgba(255,70,60,0)}50%{box-shadow:inset 0 0 0 5px rgba(255,70,60,.95)}}
+ #wrap.pulse{animation:pulse .5s ease-in-out 3}
  #fog{position:absolute;inset:0;background:rgba(20,20,20,.97);display:flex;align-items:center;justify-content:center;font-size:22px}
 </style>
 <div id="bar"><button id="copy" disabled>Save… (Enter)</button><button id="close">Close (Esc)</button><span id="msg">Scanning… the image is blurred until it is ready</span></div>
@@ -31,7 +33,7 @@
  function place(d){ const g=d._g; d.style.left=g.x0*scale+'px'; d.style.top=g.y0*scale+'px'; d.style.width=(g.x1-g.x0)*scale+'px'; d.style.height=(g.y1-g.y0)*scale+'px'; }
  addEventListener('resize',()=>{ if(!$('img').naturalWidth) return; layout(); document.querySelectorAll('.eye').forEach(place); });
  kb.onScanning(()=>{ $('fog').style.display='flex'; $('copy').disabled=true; $('msg').textContent='Scanning… the clipboard only holds a "scanning" text for now'; });
- kb.onReady(({image,regions:r})=>{ regions=r; $('img').src=image; $('fog').style.display='none'; $('copy').disabled=false;
+ kb.onReady(({image,regions:r})=>{ regions=r; $('wrap').classList.remove('pulse'); void $('wrap').offsetWidth; $('wrap').classList.add('pulse'); $('img').src=image; $('fog').style.display='none'; $('copy').disabled=false;
    $('msg').textContent=r.length? r.length+' region(s) hidden. Hover a region: an eye appears, click = show/hide. Clipboard: always fully redacted. Save: exactly as you see it here (regions you opened stay open).' : 'No secrets found. The clipboard has the original screenshot.';
    $('img').onload=()=>{ layout(); document.querySelectorAll('.eye').forEach(e=>e.remove());
      regions.forEach(g=>{ const d=document.createElement('div'); d.className='eye'; d._g=g; place(d); d.innerHTML='<span>👁</span>';

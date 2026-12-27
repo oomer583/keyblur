@@ -76,6 +76,10 @@ function looksLikeGitSha(tok) {
 const CHAT_URL_RE = /^(?:[A-Za-z][A-Za-z0-9+.\-]*:\/\/)?(?:www\.)?(?:claude\.ai|chatgpt\.com|chat\.openai\.com|gemini\.google\.com|grok\.com|perplexity\.ai|copilot\.microsoft\.com|chat\.deepseek\.com|chat\.mistral\.ai)\/[^\s?#]*$/i;
 function isPlainUrlPath(line, idx, tok) {
   if (!tok.includes('/')) return false;
+  // conversation address in an AI chat app, even when OCR split it from its host or garbled the host: ".../chat/<uuid>", ".../c/<uuid>", ".../app/<hex id>"
+  const cp = /(?:^|\/)(?:chat|c|app|project|g|thread)\/([^\/\s]+)$/.exec(tok);
+  if (cp && !/\/(?:share|s)\//i.test(line.slice(Math.max(0, idx - 40), idx + tok.length)) &&
+      (UUID_RE.test(cp[1]) || UUIDISH_RE.test(cp[1]) || /^[0-9a-fA-F]{16,32}$/.test(cp[1]))) return true;
   const run = (line.slice(0, idx).match(/\S*$/) || [''])[0] + tok;
   if (!/^[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^@\s]*$/.test(run) && !/^[\w.\-]+\.[a-z]{2,}\//i.test(run)) return false;
   // address of a conversation in an AI chat app (claude.ai/chat/<id>, chatgpt.com/c/<id>, gemini.google.com/app/<id>, ...): it only opens for the signed-in owner,

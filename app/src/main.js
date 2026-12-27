@@ -77,7 +77,7 @@ async function onHotkey(testRaw) {
   job = { raw, regions: r.regions, revealed: r.revealed, out: r.out, ready: true };
   await clipboard.write([new ClipboardItem({ 'image/png': new Blob([r.out], { type: 'image/png' }) })]); // clipboard: ALWAYS all regions closed, whatever is toggled later (Electron 45: write() takes ClipboardItem[])
   notify(`Screenshot captured (${((Date.now() - t0) / 1000).toFixed(1)} s). The clipboard has the fully redacted image. Click to edit.`);
-  if (preview && !preview.isDestroyed() && !preview.isFocused()) preview.flashFrame(true); // like the Windows apps: the taskbar button blinks until you open the window
+  if (preview && !preview.isDestroyed()) { preview.flashFrame(true); setTimeout(() => { if (preview && !preview.isDestroyed()) preview.flashFrame(false); }, 2500); } // the taskbar button blinks for a moment, like other Windows apps
   send('ready', { image: 'data:image/png;base64,' + r.out.toString('base64'), regions: r.regions.map(({ id, x0, y0, x1, y1 }) => ({ id, x0, y0, x1, y1 })) });
 }
 
@@ -105,6 +105,7 @@ ipcMain.handle('save', async (_e, n) => {
 ipcMain.on('close', () => { if (preview && !preview.isDestroyed()) preview.close(); job = null; });
 
 app.whenReady().then(async () => {
+  if (process.platform === 'win32') app.setAppUserModelId('com.oomer583.keyblur'); // Windows shows notifications only for apps with an id
   // Privacy: keyblur never needs the network. Block every web request, and turn the spell checker off (it downloads a dictionary from Google).
   session.defaultSession.setSpellCheckerEnabled(false);
   session.defaultSession.setSpellCheckerLanguages([]);
