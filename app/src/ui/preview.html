@@ -38,6 +38,7 @@
  #ann{position:absolute;left:0;top:0;pointer-events:none;touch-action:none}
  #stage.draw #ann{pointer-events:auto;cursor:crosshair}
  #stage.draw .eye{pointer-events:none}
+ #wm{position:absolute;display:none;pointer-events:none;z-index:6;image-rendering:pixelated}
  #cropbox{position:absolute;display:none;border:2px solid #fff;box-shadow:0 0 0 9999px rgba(0,0,0,.55);pointer-events:none}
  .eye{position:absolute;border:2px solid transparent;cursor:pointer;background:transparent}
  .eye:hover{border:2px dashed #ffcc00}
@@ -106,7 +107,7 @@
  <div class="menu" id="fly"><div class="row" id="sws"></div><label>Size</label><input type="range" id="size" min="2" max="24" value="6"><div id="prev"><i></i></div></div>
 </div>
 <div id="ask"><div id="card"><h3>Name this screenshot</h3><label>Project</label><input id="proj" list="recent" autocomplete="off" placeholder="e.g. keyblur"><datalist id="recent"></datalist><label>Topic (optional)</label><input id="topic" autocomplete="off" placeholder="e.g. login bug"><div class="row"><span>Enter = save · Esc = skip naming</span><button id="go">Save</button></div></div></div>
-<div id="wrap"><div id="stage"><img id="img"><canvas id="ann"></canvas><div id="cropbox"></div></div><div id="fog">Scanning…</div></div>
+<div id="wrap"><div id="stage"><img id="img"><canvas id="ann"></canvas><div id="cropbox"></div><img id="wm" alt=""></div><div id="fog">Scanning…</div></div>
 <div id="status"><span id="msg">Scanning… the image is blurred until it is ready</span></div>
 <script>
  const $=(i)=>document.getElementById(i); let regions=[], scale=1, revealed=new Set();
@@ -144,8 +145,10 @@ const set={pen:{c:'#ff3b30',s:6},hl:{c:'#ffcc00',s:8}};
 let tool=null, strokes=[], undoSt=[], redoSt=[], cur=null, crop=null, pend=null, dragging=false, changed=false;
 $('sws').innerHTML=COLORS.map(c=>'<button class="sw" data-c="'+c+'" style="background:'+c+'"></button>').join('');
 const lw=(t)=>{ t=t||tool; const v=set[t].s*Math.max(1,(ann.width||1200)/1200); return t==='hl'?v*3:v; };
+let wmKey='';
+async function placeWm(){ if(!ann.width) return; const c=crop||{x:0,y:0,w:ann.width,h:ann.height}; const im=$('wm'); const key=c.w+'x'+c.h; if(key!==wmKey){ wmKey=key; const r=await kb.wm({w:c.w,h:c.h}); if(wmKey!==key) return; if(!r){ im.style.display='none'; im._r=null; return; } im.src=r.url; im._r=r; } const r=im._r; if(!r){ im.style.display='none'; return; } const k=ann.getBoundingClientRect().width/ann.width||scale; im.style.display='block'; im.style.width=r.w*k+'px'; im.style.height=r.h*k+'px'; im.style.left=(c.x+c.w-r.w-10)*k+'px'; im.style.top=(c.y+c.h-r.h-10)*k+'px'; }
 function sizeAnn(){ const im=$('img'); if(!im.naturalWidth) return; if(ann.width!==im.naturalWidth||ann.height!==im.naturalHeight){ ann.width=im.naturalWidth; ann.height=im.naturalHeight; hlTmp.width=ann.width; hlTmp.height=ann.height; }
-  ann.style.width=im.style.width; ann.style.height=(im.naturalHeight*scale)+'px'; render(); }
+  ann.style.width=im.style.width; ann.style.height=(im.naturalHeight*scale)+'px'; render(); placeWm(); }
 function path(c,pts){ c.beginPath(); c.moveTo(pts[0][0],pts[0][1]); if(pts.length===1) c.lineTo(pts[0][0]+.01,pts[0][1]); for(let i=1;i<pts.length;i++) c.lineTo(pts[i][0],pts[i][1]); c.stroke(); }
 function render(){ actx.clearRect(0,0,ann.width,ann.height);
   for(const st of strokes){
@@ -153,7 +156,7 @@ function render(){ actx.clearRect(0,0,ann.width,ann.height);
     else { const t=hlTmp.getContext('2d'); t.clearRect(0,0,hlTmp.width,hlTmp.height); t.strokeStyle=st.c; t.lineWidth=st.w; t.lineCap='butt'; t.lineJoin='round'; path(t,st.p); actx.globalAlpha=.4; actx.drawImage(hlTmp,0,0); actx.globalAlpha=1; } } }
 function pt(e){ const r=ann.getBoundingClientRect(); return [(e.clientX-r.left)*ann.width/r.width,(e.clientY-r.top)*ann.height/r.height]; }
 function snap(){ undoSt.push(JSON.stringify(strokes)); if(undoSt.length>100) undoSt.shift(); redoSt=[]; btns(); }
-function btns(){ $('b-undo').disabled=!undoSt.length; $('b-redo').disabled=!redoSt.length; $('cropreset').style.display=crop?'':'none'; }
+function btns(){ placeWm(); $('b-undo').disabled=!undoSt.length; $('b-redo').disabled=!redoSt.length; $('cropreset').style.display=crop?'':'none'; }
 let ct=null; function commit(){ clearTimeout(ct); ct=setTimeout(()=>kb.edit({ann:strokes.length?ann.toDataURL('image/png'):null,crop}),150); }
 function flyShow(btn){ const t=btn.dataset.tool, s=set[t]; closeMenus(); document.querySelectorAll('.sw').forEach(b=>b.classList.toggle('on',b.dataset.c===s.c)); $('size').value=s.s; prevDot(); const f=$('fly'); f.classList.add('show'); f.style.left=Math.max(8,btn.getBoundingClientRect().left-60)+'px'; }
 function prevDot(){ const t=tool&&set[tool]?tool:'pen', s=set[t], i=document.querySelector('#prev i'); const d=Math.max(3,s.s*(t==='hl'?1.6:1)); i.style.width=i.style.height=d+'px'; i.style.background=s.c; i.style.opacity=t==='hl'?.6:1; }

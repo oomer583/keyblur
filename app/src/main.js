@@ -8,7 +8,7 @@ const os = require('os');
 const { createOcr } = require('./ocr');
 const { detectFromLines } = require('./detect');
 const { redact: redactRaw, mergeBoxes } = require('./redact');
-const { watermark } = require('./watermark');
+const { watermark, pillFor } = require('./watermark');
 const names = require('./names');
 const redact = async (...a) => watermark(await redactRaw(...a));
 
@@ -144,7 +144,8 @@ async function onHotkey(testRaw, annotated) {
   await clipboard.write([new ClipboardItem({ 'image/png': new Blob([r.out], { type: 'image/png' }) })]); // clipboard: ALWAYS all regions closed, whatever is toggled later (Electron 45: write() takes ClipboardItem[])
   notify(`Screenshot captured (${((Date.now() - t0) / 1000).toFixed(1)} s). The clipboard has the fully redacted image. Click to edit.`);
   if (preview && !preview.isDestroyed()) { preview.flashFrame(true); } // the taskbar button blinks until you open the window (the focus handler stops it)
-  send('ready', { image: 'data:image/png;base64,' + r.out.toString('base64'), regions: r.regions.map(({ id, x0, y0, x1, y1 }) => ({ id, x0, y0, x1, y1 })) });
+  const plain = await redactRaw(raw, r.regions, r.revealed);
+  send('ready', { image: 'data:image/png;base64,' + plain.toString('base64'), regions: r.regions.map(({ id, x0, y0, x1, y1 }) => ({ id, x0, y0, x1, y1 })) });
 }
 
 ipcMain.handle('toggle', async (_e, id) => {
@@ -152,7 +153,7 @@ ipcMain.handle('toggle', async (_e, id) => {
   job.revealed.has(id) ? job.revealed.delete(id) : job.revealed.add(id);
   job.out = await redact(job.raw, job.regions, job.revealed);
   // the clipboard is NOT touched here: it always holds the fully redacted image (copy = for pasting into chats/AI)
-  return 'data:image/png;base64,' + job.out.toString('base64');
+  return 'data:image/png;base64,' + (await redactRaw(job.raw, job.regions, job.revealed)).toString('base64'); // the preview shows the watermark as an overlay above the drawings
 });
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 const readSettings = () => { try { return JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch (_e) { return {}; } };
@@ -161,7 +162,7 @@ ipcMain.handle('recent', () => readSettings().recent || []);
 // so nothing the editor does can ever uncover a hidden region. The clipboard version always uses the base with ALL regions closed.
 async function composed(revealedSet) {
   const sharp = require('sharp');
-  let img = await redact(job.raw, job.regions, revealedSet);
+  let img = await redactRaw(job.raw, job.regions, revealedSet); // no watermark yet: it goes on LAST, above drawings and after the crop
   const m = await sharp(img).metadata(); const e = job.edit || {};
   if (e.ann) { const ann = await sharp(e.ann).resize(m.width, m.height, { fit: 'fill' }).png().toBuffer(); img = await sharp(img).composite([{ input: ann }]).png().toBuffer(); }
   if (e.crop) {
@@ -169,7 +170,7 @@ async function composed(revealedSet) {
     const width = Math.max(2, Math.min(m.width - left, Math.round(c.w))), height = Math.max(2, Math.min(m.height - top, Math.round(c.h)));
     img = await sharp(img).extract({ left, top, width, height }).png().toBuffer();
   }
-  return img;
+  return watermark(img);
 }
 const toClipboard = async () => { const b = await composed(new Set()); await clipboard.write([new ClipboardItem({ 'image/png': new Blob([b], { type: 'image/png' }) })]); };
 ipcMain.handle('edit', async (_e, d) => { // d = { ann: dataURL|null (drawing layer, natural size), crop: {x,y,w,h}|null }
@@ -180,6 +181,7 @@ ipcMain.handle('edit', async (_e, d) => { // d = { ann: dataURL|null (drawing la
   await toClipboard(); // like the Snipping Tool: every change is copied again
   return true;
 });
+ipcMain.handle('wm', async (_e, d) => { const w = Math.round(d && d.w), h = Math.round(d && d.h); if (!(w > 0 && h > 0)) return null; const p = await pillFor(w, h); return p ? { url: 'data:image/png;base64,' + p.png.toString('base64'), w: p.w, h: p.h } : null; });
 ipcMain.handle('copy', async () => { if (!job || !job.ready) return false; await toClipboard(); return true; });
 // capture mode (rectangle / full screen) and delay are remembered like in the Snipping Tool; the hotkeys follow them
 const cfgGet = () => { const st = readSettings(); return { mode: st.mode === 'full' ? 'full' : 'rect', delay: [0, 3, 5, 10].includes(st.delay) ? st.delay : 0, projectFolders: st.projectFolders !== false }; };
@@ -273,6 +275,18 @@ app.whenReady().then(async () => {
     await ev("document.getElementById('cropok').click()"); await wait(600);
     const mm = await sharp(await clipBuf()).metadata(); check(!!job.edit.crop && mm.width < (await sharp(job.out).metadata()).width && mm.width > 50, 'crop shrinks the clipboard picture: ' + mm.width + 'x' + mm.height);
     await ev("document.getElementById('cropreset').click()"); await wait(600); { const c3 = await clipBuf(); check((await sharp(c3).metadata()).width === (await sharp(job.out).metadata()).width && await regionHidden(c3), 'reset crop = full size again, region still blurred'); };
+    { // the watermark must survive scribbles over it and a crop that would cut it off
+      const mt = await sharp(raw).metadata(); const pl = await pillFor(mt.width, mt.height);
+      if (!pl) { console.log('  (picture too small for a watermark, skipped)'); } else {
+        await ev("document.querySelector('[data-tool=pen]').click()"); await ev("(()=>{const z=document.getElementById('size'); z.value=24; z.dispatchEvent(new Event('input'));})()");
+        for (let yy = pl.top - 4; yy <= pl.top + pl.h + 4; yy += 12) { await ptr('pointerdown', rect.left + (pl.left - 20) * k, rect.top + yy * k); await ptr('pointermove', rect.left + (pl.left + pl.w / 2) * k, rect.top + yy * k); await ptr('pointermove', rect.left + (pl.left + pl.w + 8) * k, rect.top + yy * k); await ptr('pointerup', rect.left + (pl.left + pl.w + 8) * k, rect.top + yy * k); }
+        await wait(700);
+        const cb = await clipBuf(); const cm = await sharp(cb).metadata();
+        const px = await sharp(cb).extract({ left: pl.left, top: pl.top, width: pl.w, height: pl.h }).removeAlpha().raw().toBuffer(); let white = 0; for (let i = 0; i < px.length; i += 3) if (px[i] > 235 && px[i + 1] > 235 && px[i + 2] > 235) white++;
+        check(cm.width === mt.width && white > 25, 'watermark text is still on top after scribbling a thick stroke over it (' + white + ' white px)');
+        await ev("document.getElementById('b-undo').click()"); await wait(300);
+      }
+    }
     if (process.env.KB_SHOT) { await ev("document.querySelector('[data-tool=pen]').click()"); await ptr('pointerdown', gx - 80, gy - 40); await ptr('pointermove', gx + 60, gy - 20); await ptr('pointerup', gx + 60, gy - 20); await wait(500); const img = await preview.webContents.capturePage(); fs.writeFileSync(process.env.KB_SHOT, img.toPNG()); }
     console.log(bad ? 'EDITTEST FAILED' : 'EDITTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
   }

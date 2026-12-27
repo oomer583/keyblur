@@ -17,13 +17,13 @@ const G = { // 5 columns x 8 rows (caps and ascenders rows 0-6, x-height rows 2-
   K: ['10001', '10010', '10100', '11000', '10100', '10010', '10001', '00000'],
   l: ['01100', '00100', '00100', '00100', '00100', '00100', '01110', '00000'],
 };
-async function watermark(png) {
-  if (process.env.KEYBLUR_NO_WATERMARK) return png;
-  const { width: W, height: H } = await sharp(png).metadata();
+// the small black pill with the text, sized for an image of W x H (null if the image is too small to carry it)
+async function pillFor(W, H) {
+  if (process.env.KEYBLUR_NO_WATERMARK) return null;
   const s = Math.max(2, Math.round(W / 800)), pad = 4 * s;
   const cols = [...TEXT].reduce((n, ch) => n + (ch === ' ' ? 3 : 5) + 1, -1);
   const w = cols * s + 2 * pad, h = 8 * s + 2 * pad;
-  if (w + 16 > W || h + 16 > H) return png;
+  if (w + 16 > W || h + 16 > H) return null;
   const buf = Buffer.alloc(w * h * 4);
   for (let i = 0; i < w * h; i++) { buf[i * 4 + 3] = 140; } // translucent black pill
   let cx = 0;
@@ -37,7 +37,12 @@ async function watermark(png) {
     } });
     cx += 5 + 1;
   }
-  const pill = await sharp(buf, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
-  return sharp(png).composite([{ input: pill, left: W - w - 10, top: H - h - 10 }]).png().toBuffer();
+  const png = await sharp(buf, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+  return { png, w, h, left: W - w - 10, top: H - h - 10 };
 }
-module.exports = { watermark };
+async function watermark(png) {
+  const { width: W, height: H } = await sharp(png).metadata();
+  const p = await pillFor(W, H);
+  return p ? sharp(png).composite([{ input: p.png, left: p.left, top: p.top }]).png().toBuffer() : png;
+}
+module.exports = { watermark, pillFor };
