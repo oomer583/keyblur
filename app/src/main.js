@@ -60,20 +60,45 @@ function notify(body) {
 
 // Region selector (MIT library electron-screenshots, see THIRD_PARTY.md). SECURITY: the library would write the RAW image to the
 // clipboard on OK and to a file on Save. We cancel both defaults and send the image through keyblur's scan first.
-let selector = null;
+let selector = null, cleanShot = null; // cleanShot = the screen BEFORE the overlay opens (no drawings on it): secrets are searched there
+async function cropClean(raw, data) { // cut the clean full-screen shot to the rectangle the person selected
+  try {
+    const sharp = require('sharp'); const m = await sharp(raw).metadata(); const d = data && data.display, b = data && data.bounds;
+    if (!d || !b || !d.width || !d.height) return null;
+    const sx = m.width / d.width, sy = m.height / d.height;
+    const left = Math.max(0, Math.round(b.x * sx)), top = Math.max(0, Math.round(b.y * sy));
+    const width = Math.min(m.width - left, Math.round(b.width * sx)), height = Math.min(m.height - top, Math.round(b.height * sy));
+    if (width < 4 || height < 4) return null;
+    return await sharp(raw).extract({ left, top, width, height }).png().toBuffer();
+  } catch (e) { console.error('keyblur: crop failed', e); return null; }
+}
 function getSelector() {
   if (selector) return selector;
   const Screenshots = require('electron-screenshots');
   selector = new (Screenshots.default || Screenshots)({ singleWindow: true, logger: () => {} });
-  const viaScan = async (e, buf) => { e.preventDefault(); await selector.endCapture(); await onHotkey(buf).catch((err) => { console.error('keyblur HATA:', err); try { clipboard.writeText(''); } catch (_e) { /* ignore */ } }); };
+  // SECURITY: the library would write the RAW image to the clipboard on OK and to a file on Save. We cancel both and
+  // send the image through keyblur's scan. The scan runs on the CLEAN crop, so drawings (arrows, text) can never hide a secret from it.
+  const viaScan = async (e, buf, data) => {
+    e.preventDefault();
+    const clean = cleanShot; cleanShot = null;
+    try {
+      await selector.endCapture();
+      const crop = clean ? await cropClean(clean, data) : null;
+      await onHotkey(crop || buf, crop ? buf : null);
+    } catch (err) { console.error('keyblur HATA:', err); try { clipboard.writeText(''); } catch (_e) { /* ignore */ } }
+  };
   selector.on('ok', viaScan);
   selector.on('save', viaScan); // Save button = same safe path (no raw file on disk)
+  selector.on('cancel', () => { cleanShot = null; });
   return selector;
 }
-const startSelect = () => getSelector().startCapture().catch((e) => { console.error('keyblur: selector failed, using full screen:', e); safe(); });
+const startSelect = async () => {
+  try { cleanShot = await captureScreen(); } catch (_e) { cleanShot = null; } // taken before the overlay is shown
+  return getSelector().startCapture().catch((e) => { console.error('keyblur: selector failed, using full screen:', e); cleanShot = null; safe(); });
+};
 
 const safe = () => onHotkey().catch((e) => { console.error("keyblur HATA:", e); try { clipboard.writeText(""); } catch {} });
-async function onHotkey(testRaw) {
+async function onHotkey(testRaw, annotated) {
   if (!testRaw && preview && !preview.isDestroyed()) preview.hide(); // never capture our own window
   if (!testRaw) await new Promise((r) => setTimeout(r, 150));
   let raw;
@@ -90,6 +115,11 @@ async function onHotkey(testRaw) {
   send('scanning');
   const t0 = Date.now();
   const r = await scan(raw);
+  if (annotated) { // drawings: same area, same regions. Resize to the clean crop's size so the region coordinates fit, then blur there.
+    const sharp = require('sharp'); const m = await sharp(raw).metadata();
+    raw = await sharp(annotated).resize(m.width, m.height, { fit: 'fill' }).png().toBuffer();
+    r.out = await redact(raw, r.regions, r.revealed);
+  }
   job = { raw, regions: r.regions, revealed: r.revealed, out: r.out, ready: true };
   await clipboard.write([new ClipboardItem({ 'image/png': new Blob([r.out], { type: 'image/png' }) })]); // clipboard: ALWAYS all regions closed, whatever is toggled later (Electron 45: write() takes ClipboardItem[])
   notify(`Screenshot captured (${((Date.now() - t0) / 1000).toFixed(1)} s). The clipboard has the fully redacted image. Click to edit.`);
@@ -160,18 +190,25 @@ app.whenReady().then(async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-sel-')); app.setPath('pictures', tmp);
     const raw = fs.readFileSync(process.argv[st + 1]); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     let bad = 0; const check = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) bad++; };
-    const sel = getSelector();
-    check(sel.listenerCount ? true : true, 'selector created');
-    const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+    const sel = getSelector(); check(!!sel, 'selector created');
+    const sharp = require('sharp'); const m = await sharp(raw).metadata();
+    const clean = await scan(raw); check(clean.regions.length > 0, 'clean scan finds secrets: ' + clean.regions.length);
+    // "drawing": paint an opaque box over the first secret, like a person scribbling on it before pressing OK
+    const g = clean.regions[0]; const box = await sharp({ create: { width: Math.max(2, Math.round(g.x1 - g.x0)), height: Math.max(2, Math.round(g.y1 - g.y0)), channels: 3, background: '#ffffff' } }).png().toBuffer();
+    const drawn = await sharp(raw).composite([{ input: box, left: Math.round(g.x0), top: Math.round(g.y0) }]).png().toBuffer();
+    const drawnScan = await scan(drawn); console.log('regions on DRAWN image alone:', drawnScan.regions.length, '(clean:', clean.regions.length + ')');
+    cleanShot = raw; const data = { display: { width: m.width, height: m.height }, bounds: { x: 0, y: 0, width: m.width, height: m.height } };
+    const ab = drawn.buffer.slice(drawn.byteOffset, drawn.byteOffset + drawn.byteLength);
     const fakeSave = fs.readdirSync(tmp).length;
-    ipcMain.emit('SCREENSHOTS:ok', {}, ab, {}); // library handler runs first (registered earlier) then ours must have cancelled it
+    sel.emit('ok', { preventDefault() {} }, Buffer.from(drawn), data);
     await wait(500); while (!job || !job.ready) await wait(200);
+    check(job.regions.length === clean.regions.length, 'regions come from the CLEAN image (' + job.regions.length + ')');
+    check(Buffer.from(job.raw).length > 1000 && !Buffer.from(job.raw).equals(raw), 'base image is the drawn one');
     const items = await clipboard.read(); const blob = items.length ? await items[0].getType('image/png').catch(() => null) : null;
-    const clip = { toPNG: () => Buffer.from([]) }; let clipBuf = blob ? Buffer.from(await blob.arrayBuffer()) : null; if (clipBuf) clip.toPNG = () => clipBuf;
-    check(!!clipBuf && clipBuf.length > 1000, 'clipboard has an image');
-    check(Buffer.from(job.raw).equals(raw), 'scan got the selected image');
-    check(!Buffer.from(clip.toPNG()).equals(raw), 'clipboard image is NOT the raw selection');
-    ipcMain.emit('SCREENSHOTS:save', {}, ab, {}); await wait(800);
+    const clipBuf = blob ? Buffer.from(await blob.arrayBuffer()) : null;
+    check(!!clipBuf && clipBuf.length > 1000, 'clipboard has an image'); check(!clipBuf.equals(drawn) && !clipBuf.equals(raw), 'clipboard image is neither the raw nor the drawn selection');
+    // the same through the real IPC channel the library listens to (library must not write a raw file / raw clipboard)
+    cleanShot = raw; ipcMain.emit('SCREENSHOTS:save', {}, ab, data); await wait(1500); while (!job || !job.ready) await wait(200);
     check(fs.readdirSync(tmp).length === fakeSave, 'Save button wrote no raw file to disk');
     console.log(bad ? 'SELECTTEST FAILED' : 'SELECTTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
   }
