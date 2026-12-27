@@ -8,7 +8,7 @@ Take a screenshot, and keyblur hides the secrets in it (API keys, tokens, passwo
 1. Press **PrintScreen** (backup: **Ctrl+Shift+K**).
 2. keyblur captures the screen itself. The raw screenshot is never written to disk or to the clipboard. While it scans, the clipboard holds only a short placeholder text.
 3. Local OCR reads the screen, rules find the secrets, and a preview opens with every hidden region marked.
-4. **Ctrl+V** pastes the fully redacted image (with a small "Captured by Keyblur" mark). **Save** asks for a project name (Enter = use it, Esc = skip naming) and writes `date time project topic.png` to `Pictures/keyblur`. Only the project name is remembered, never the image.
+4. **Ctrl+V** pastes the fully redacted image (with a small "Captured by Keyblur" mark). **Save** asks for a project name (Enter = use it, Esc = skip naming) and writes `2026-12-27 14-58 project topic.png` to `Pictures/keyblur`. Only the project name is remembered, never the image.
 
 Hover a region and an eye icon appears: click it to show or hide that one region. The clipboard always stays fully hidden, a saved file shows the regions as you left them.
 

@@ -120,7 +120,7 @@ app.whenReady().then(async () => {
       await wait(600);
     }
     const f = files().sort(); console.log(f);
-    check(f.length === 3, '3 files saved'); check(f.filter((x) => /^\d{4}-\d\d-\d\d \d\d-\d\d-\d\d( \(\d\))?\.png$/.test(x)).length === 1, 'skipped one has timestamp only');
+    check(f.length === 3, '3 files saved'); check(f.filter((x) => /^\d{4}-\d\d-\d\d \d\d-\d\d( \(\d\))?\.png$/.test(x)).length === 1, 'skipped one has timestamp only');
     check(f.filter((x) => / My Project login bug( \(\d\))?\.png$/.test(x)).length === 2, 'named files: "<stamp> My Project login bug.png" (illegal chars removed)');
     check(JSON.parse(fs.readFileSync(path.join(tmp, 'ud', 'settings.json'), 'utf8')).recent[0] === 'My Project', 'project remembered');
     check(fs.statSync(path.join(tmp, 'keyblur', f[0])).size > 1000, 'file is a real image');

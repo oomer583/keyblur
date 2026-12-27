@@ -9,7 +9,7 @@ const clean = (s, max = 40) => String(s || '')
 
 function stampOf(d = new Date()) {
   const z = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}`;
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}-${z(d.getMinutes())}`;
 }
 
 function fileName(n, d = new Date()) {

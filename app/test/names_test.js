@@ -1,10 +1,10 @@
 const n = require('../src/names'); const fs = require('fs'), os = require('os'), path = require('path');
 let bad = 0; const eq = (a, b, m) => { if (a !== b) { bad++; console.log('FAIL', m, JSON.stringify(a), '!=', JSON.stringify(b)); } };
 const d = new Date(2026, 11, 27, 15, 3, 9);
-eq(n.fileName({ project: 'keyblur', topic: 'login bug' }, d), '2026-12-27 15-03-09 keyblur login bug.png', 'full');
-eq(n.fileName({ project: 'keyblur' }, d), '2026-12-27 15-03-09 keyblur.png', 'project only');
-eq(n.fileName({}, d), '2026-12-27 15-03-09.png', 'skipped');
-eq(n.fileName(null, d), '2026-12-27 15-03-09.png', 'null');
+eq(n.fileName({ project: 'keyblur', topic: 'login bug' }, d), '2026-12-27 15-03 keyblur login bug.png', 'full');
+eq(n.fileName({ project: 'keyblur' }, d), '2026-12-27 15-03 keyblur.png', 'project only');
+eq(n.fileName({}, d), '2026-12-27 15-03.png', 'skipped');
+eq(n.fileName(null, d), '2026-12-27 15-03.png', 'null');
 eq(n.clean('a/b\\c:d*e?f"g<h>i|j'), 'a b c d e f g h i j', 'illegal chars');
 eq(n.clean('  hello...  '), 'hello', 'trailing dots/spaces');
 eq(n.clean('x'.repeat(100)).length, 40, 'max length');
