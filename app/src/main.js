@@ -84,7 +84,7 @@ ipcMain.handle('recent', () => readSettings().recent || []);
 ipcMain.handle('save', async (_e, n) => {
   if (!job || !job.ready) return null;
   // n = { project, topic } from the naming popup; null/empty = skipped (timestamp only)
-  const f = names.uniquePath(outDir(), names.fileName(n || {}));
+  const f = names.uniquePath(outDir(), n || {});
   fs.writeFileSync(f, job.out); // the saved FILE shows regions as toggled (opened ones stay readable), the clipboard never does
   if (n && n.project) { // only the project NAME is remembered, never the image
     const st = readSettings(); st.recent = names.pushRecent(st.recent, n.project);
@@ -120,8 +120,8 @@ app.whenReady().then(async () => {
       await wait(600);
     }
     const f = files().sort(); console.log(f);
-    check(f.length === 3, '3 files saved'); check(f.filter((x) => /^\d{4}-\d\d-\d\d \d\d-\d\d( \(\d\))?\.png$/.test(x)).length === 1, 'skipped one has timestamp only');
-    check(f.filter((x) => / My Project login bug( \(\d\))?\.png$/.test(x)).length === 2, 'named files: "<stamp> My Project login bug.png" (illegal chars removed)');
+    check(f.length === 3, '3 files saved'); check(!f.some((x) => x.includes('(')), 'no (2) style names'); check(f.filter((x) => /^\d{4}-\d\d-\d\d \d\d-\d\d(-\d\d(-\d{3})?)?\.png$/.test(x)).length === 1, 'skipped one has timestamp only');
+    check(f.filter((x) => / My Project login bug\.png$/.test(x)).length === 2, 'named files: "<stamp> My Project login bug.png" (illegal chars removed)');
     check(JSON.parse(fs.readFileSync(path.join(tmp, 'ud', 'settings.json'), 'utf8')).recent[0] === 'My Project', 'project remembered');
     check(fs.statSync(path.join(tmp, 'keyblur', f[0])).size > 1000, 'file is a real image');
     console.log(bad ? 'UITEST FAILED' : 'UITEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
