@@ -75,6 +75,7 @@ node app/test/parity.js <folder with png files>     # detection benchmark
 FAKES=<file> node app/test/redact_test.js a.png b.png  # leak, independence and reveal tests
 npx electron . --no-sandbox --selftest in.png out.png  # inside app/: Electron end-to-end check
 node app/test/names_test.js                            # file naming rules
+node app/test/url_test.js                              # plain repo/page URLs stay visible, URLs with secrets are hidden
 node app/test/mcp_test.js good.png blurred.png fakes.txt  # MCP server end to end (reading-quality gate, rejected paths)
 npx electron . --no-sandbox --uitest in.png            # inside app/: drives the naming popup with real key events (needs a display, e.g. xvfb-run)
 ```

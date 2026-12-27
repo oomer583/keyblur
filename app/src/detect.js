@@ -69,6 +69,15 @@ function looksLikeGitSha(tok) {
   return n / tok.length >= 0.9;
 }
 
+// "github.com/oomer583/keyblur" is a repository address, not a secret: inside a URL (no user:pass@), every slash-separated
+// piece of 8+ characters is word-like (low entropy). Random tokens in paths (Slack webhooks, signed URLs) have high-entropy pieces and stay hidden.
+function isPlainUrlPath(line, idx, tok) {
+  if (!tok.includes('/')) return false;
+  const run = (line.slice(0, idx).match(/\S*$/) || [''])[0] + tok;
+  if (!/^[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^@\s]*$/.test(run) && !/^[\w.\-]+\.[a-z]{2,}\//i.test(run)) return false;
+  return tok.split(/[\/\-._]/).every((seg) => seg.length < 8 || shannon(seg) < 3.1 || /^[A-Za-z]+$/.test(seg));
+}
+
 function entropyCandidates(line) {
   const out = [];
   for (const m of line.matchAll(ENTROPY_TOKEN_RE)) {
@@ -80,6 +89,7 @@ function entropyCandidates(line) {
     if (/^[a-z_\-]+$/.test(tok)) continue;
     if (!(/[A-Za-z]/.test(tok) && /\d/.test(tok))) continue;
     if (shannon(tok) < 3.6) continue;
+    if (isPlainUrlPath(line, m.index, tok)) continue;
     out.push(['entropy', m.index + off, m.index + off + tok.length]);
   }
   return out;
