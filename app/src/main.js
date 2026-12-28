@@ -1,7 +1,7 @@
 'use strict';
 // keyblur main process: global hotkey -> capture the screen -> scan locally -> auto-copy the REDACTED image.
 // The raw screenshot is never written to disk or to the clipboard. All work is local, nothing uses the network.
-const { app, session, BrowserWindow, globalShortcut, desktopCapturer, screen, clipboard, ClipboardItem, nativeImage, ipcMain, Tray, Menu, Notification, shell } = require('electron');
+const { app, session, BrowserWindow, globalShortcut, desktopCapturer, screen, clipboard, ClipboardItem, nativeImage, ipcMain, Tray, Menu, Notification, shell, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -16,7 +16,9 @@ const PLACEHOLDER = 'keyblur: scanning… (the image is not ready yet)';
 let ocr = null, tray = null, preview = null;
 let job = null; // { raw: Buffer, regions, revealed:Set, out:Buffer }
 
-const outDir = () => { const d = path.join(app.getPath('pictures'), 'keyblur'); fs.mkdirSync(d, { recursive: true }); return d; };
+const defaultDir = () => path.join(app.getPath('pictures'), 'keyblur');
+const saveDirPath = () => { const s = readSettings().saveDir; return typeof s === 'string' && path.isAbsolute(s) ? s : defaultDir(); }; // the person's own keyblur folder (Settings > Save folder); the project folders live INSIDE it
+const outDir = () => { let d = saveDirPath(); try { fs.mkdirSync(d, { recursive: true }); } catch (_e) { d = defaultDir(); fs.mkdirSync(d, { recursive: true }); } return d; };
 const stamp = () => { const n = new Date(), p = (x) => String(x).padStart(2, '0'); return `${n.getFullYear()}-${p(n.getMonth() + 1)}-${p(n.getDate())} ${p(n.getHours())}-${p(n.getMinutes())}-${p(n.getSeconds())}`; };
 
 function regionsHit(regs, x, y, upto) { return regs.slice(0, upto).some((g) => x >= g.x0 - 4 && x < g.x1 + 4 && y >= g.y0 - 4 && y < g.y1 + 4); }
@@ -158,7 +160,9 @@ async function onHotkey(testRaw, annotated) {
   }
   job = { raw, regions: r.regions, revealed: r.revealed, out: r.out, ready: true, edit: { ann: null, crop: null } };
   await clipboard.write([new ClipboardItem({ 'image/png': new Blob([r.out], { type: 'image/png' }) })]); // clipboard: ALWAYS all regions closed, whatever is toggled later (Electron 45: write() takes ClipboardItem[])
-  notify(`Screenshot captured (${((Date.now() - t0) / 1000).toFixed(1)} s). The clipboard has the fully redacted image. Click to edit.`);
+  let savedTo = null;
+  if (cfgGet().autoSave) { try { const dir = outDir(); savedTo = names.uniquePath(dir, {}); fs.writeFileSync(savedTo, await composed(new Set())); console.log('keyblur: auto-saved the redacted picture'); } catch (e) { savedTo = null; console.error('keyblur: auto-save failed:', e.message); } } // never the raw picture: composed(new Set()) closes every region
+  notify(`Screenshot captured (${((Date.now() - t0) / 1000).toFixed(1)} s). The clipboard has the fully redacted image.${savedTo ? ' Saved to ' + path.basename(path.dirname(savedTo)) + '.' : ''} Click to edit.`);
   if (preview && !preview.isDestroyed()) { preview.flashFrame(true); } // the taskbar button blinks until you open the window (the focus handler stops it)
   const plain = await redactRaw(raw, r.regions, r.revealed);
   send('ready', { image: 'data:image/png;base64,' + plain.toString('base64'), regions: r.regions.map(({ id, x0, y0, x1, y1 }) => ({ id, x0, y0, x1, y1 })) });
@@ -213,10 +217,19 @@ ipcMain.handle('wm', async (_e, d) => { const w = Math.round(d && d.w), h = Math
 ipcMain.handle('copy', async () => { if (!job || !job.ready) return false; await toClipboard(); return true; });
 // capture mode (rectangle / full screen) and delay are remembered like in the Snipping Tool; the hotkeys follow them
 const saveMode = (m) => { const st = readSettings(); st.mode = ['window', 'full'].includes(m) ? m : 'rect'; try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e) { /* not critical */ } };
-const cfgGet = () => { const st = readSettings(); return { mode: ['window', 'full'].includes(st.mode) ? st.mode : 'rect', delay: [0, 3, 5, 10].includes(st.delay) ? st.delay : 0, projectFolders: st.projectFolders !== false }; };
+const cfgGet = () => { const st = readSettings(); return { mode: ['window', 'full'].includes(st.mode) ? st.mode : 'rect', delay: [0, 3, 5, 10].includes(st.delay) ? st.delay : 0, projectFolders: st.projectFolders !== false, autoSave: st.autoSave === true, saveDir: saveDirPath() }; };
 ipcMain.handle('cfg-get', () => cfgGet());
 ipcMain.on('open-folder', () => { shell.openPath(outDir()); });
-ipcMain.handle('cfg-set', (_e, c) => { const st = readSettings(); st.delay = c && [0, 3, 5, 10].includes(c.delay) ? c.delay : 0; st.projectFolders = !(c && c.projectFolders === false); try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e2) { /* not critical */ } return cfgGet(); });
+const writeSettings = (st) => { try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e2) { /* not critical */ } };
+ipcMain.handle('cfg-set', (_e, c) => { const st = readSettings(); c = c || {};
+  if ('delay' in c) st.delay = [0, 3, 5, 10].includes(c.delay) ? c.delay : 0;
+  if ('projectFolders' in c) st.projectFolders = c.projectFolders !== false;
+  if ('autoSave' in c) st.autoSave = c.autoSave === true; // default OFF; what it saves is always the fully redacted picture
+  writeSettings(st); return cfgGet(); });
+ipcMain.handle('pick-folder', async () => { // the person chooses keyblur's own folder (not a project subfolder)
+  const r = await dialog.showOpenDialog(preview && !preview.isDestroyed() ? preview : undefined, { title: 'Choose the keyblur save folder', defaultPath: saveDirPath(), properties: ['openDirectory', 'createDirectory'] });
+  if (!r.canceled && r.filePaths[0] && path.isAbsolute(r.filePaths[0])) { const st = readSettings(); st.saveDir = r.filePaths[0]; writeSettings(st); }
+  return cfgGet(); });
 
 // Capture bar (like the Snipping Tool's): after New / the hotkey a small bar sits at the top with Rectangle / Window / Full screen / Cancel.
 // Everything is captured BEFORE the bar and the overlay appear (clean full screen + the window that was in front), so they never show up in the picture.
@@ -344,6 +357,29 @@ app.whenReady().then(async () => {
   // Self-test without a screen: node_modules/.bin/electron . --selftest <image.png> <out.png>
   const i = process.argv.indexOf('--selftest');
   console.log('app ready'); ocr = await createOcr(); console.log('ocr created');
+  const sx = process.argv.indexOf('--settingstest'); // settings: auto-save is off by default, saves only the REDACTED picture, honours the chosen folder
+  if (sx > 0) {
+    const sharp = require('sharp'); const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-set-')); app.setPath('pictures', tmp); app.setPath('userData', path.join(tmp, 'ud'));
+    const raw = fs.readFileSync(process.argv[sx + 1]); const ev = (js) => preview.webContents.executeJavaScript(js); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    let bad = 0; const check = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) bad++; };
+    const pngs = (d) => { try { return fs.readdirSync(d, { recursive: true }).filter((x) => x.endsWith('.png')); } catch (_e) { return []; } };
+    const cap = async () => { await onHotkey(raw); while (!job || !job.ready) await wait(200); await wait(500); };
+    check(cfgGet().autoSave === false, 'auto-save is OFF by default');
+    await cap(); check(pngs(path.join(tmp, 'keyblur')).length === 0, 'nothing is saved while auto-save is off');
+    await ev("kb.setSettings({autoSave:true})"); check(cfgGet().autoSave === true, 'auto-save can be switched on');
+    await cap(); const f1 = pngs(path.join(tmp, 'keyblur')); check(f1.length === 1, 'one file saved in the default folder');
+    const rg = job.regions[0]; check(!!rg, 'the test picture has a secret region');
+    const saved = await sharp(path.join(tmp, 'keyblur', f1[0])).removeAlpha().raw().toBuffer({ resolveWithObject: true }), orig = await sharp(raw).removeAlpha().raw().toBuffer();
+    let d = 0, n = 0; for (let y = Math.floor(rg.y0); y < Math.ceil(rg.y1); y++) for (let x = Math.floor(rg.x0); x < Math.ceil(rg.x1); x++) { const p = (y * saved.info.width + x) * 3; d += Math.abs(saved.data[p] - orig[p]); n++; }
+    check(d / n > 8, 'the saved file has the secret region redacted, never the raw picture (mean diff ' + (d / n).toFixed(1) + ')');
+    const custom = path.join(tmp, 'my-keyblur'); const st = readSettings(); st.saveDir = custom; writeSettings(st);
+    check(cfgGet().saveDir === custom, 'the chosen save folder is reported');
+    await cap(); check(pngs(custom).length === 1 && pngs(path.join(tmp, 'keyblur')).length === 1, 'the next auto-save goes into the chosen folder');
+    const st2 = readSettings(); st2.saveDir = 'relative/path'; writeSettings(st2);
+    check(cfgGet().saveDir === path.join(tmp, 'keyblur'), 'a relative path is ignored (falls back to the default folder)');
+    await ev("kb.setSettings({autoSave:false})"); await cap(); check(pngs(path.join(tmp, 'keyblur')).length === 1, 'switched off again: nothing new is saved');
+    console.log(bad ? 'SETTINGSTEST FAILED' : 'SETTINGSTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
+  }
   const bx = process.argv.indexOf('--blurtest'); // manual box test: draw a box in the real editor with real pointer events, check the pixels
   if (bx > 0) {
     const sharp = require('sharp'); const raw = fs.readFileSync(process.argv[bx + 1]); const ev = (js) => preview.webContents.executeJavaScript(js); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
