@@ -6,7 +6,7 @@ Take a screenshot, and keyblur hides the secrets in it (API keys, tokens, passwo
 
 ## ✨ What it does
 1. Press **Ctrl+Shift+K** (or **PrintScreen**, if Windows does not keep it for the Snipping Tool), or click **New** in the preview. A small capture bar appears at the top of the screen, like the Snipping Tool's:
-   - **Rectangle** (default): drag over the area you want, press the ✓.
+   - **Rectangle** (default): drag over the area you want, press the ✓. The mode you pick (Rectangle or Window) is remembered until you change it.
    - **Window**: hover a window, it lights up, click it. You get that window **as it looks on screen**, so a window in front of it stays visible.
    - **Full screen**, and **✕** to cancel (also Esc).
 2. keyblur captures the screen itself, *before* the bar or the selector appear. The raw screenshot is never written to disk or to the clipboard. While it scans, the clipboard holds only a short placeholder text.
