@@ -19,6 +19,7 @@ let job = null; // { raw: Buffer, regions, revealed:Set, out:Buffer }
 const outDir = () => { const d = path.join(app.getPath('pictures'), 'keyblur'); fs.mkdirSync(d, { recursive: true }); return d; };
 const stamp = () => { const n = new Date(), p = (x) => String(x).padStart(2, '0'); return `${n.getFullYear()}-${p(n.getMonth() + 1)}-${p(n.getDate())} ${p(n.getHours())}-${p(n.getMinutes())}-${p(n.getSeconds())}`; };
 
+function regionsHit(regs, x, y, upto) { return regs.slice(0, upto).some((g) => x >= g.x0 - 4 && x < g.x1 + 4 && y >= g.y0 - 4 && y < g.y1 + 4); }
 async function captureScreen() {
   const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const size = { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) };
@@ -196,6 +197,18 @@ ipcMain.handle('edit', async (_e, d) => { // d = { ann: dataURL|null (drawing la
   await toClipboard(); // like the Snipping Tool: every change is copied again
   return true;
 });
+ipcMain.handle('addbox', async (_e, b) => { // the person drew a box over something the scan did not find (a name, an avatar): it gets the same irreversible redaction as the automatic regions
+  if (!job || !job.ready || !b || ![b.x0, b.y0, b.x1, b.y1].every(Number.isFinite)) return null;
+  const m = await require('sharp')(job.raw).metadata();
+  const x0 = Math.max(0, Math.round(Math.min(b.x0, b.x1))), y0 = Math.max(0, Math.round(Math.min(b.y0, b.y1)));
+  const x1 = Math.min(m.width, Math.round(Math.max(b.x0, b.x1))), y1 = Math.min(m.height, Math.round(Math.max(b.y0, b.y1)));
+  if (x1 - x0 < 4 || y1 - y0 < 4) return null;
+  const id = job.regions.reduce((a, r) => Math.max(a, r.id), -1) + 1;
+  job.regions.push({ id, x0, y0, x1, y1, kinds: ['manual'] });
+  job.out = await redact(job.raw, job.regions, job.revealed);
+  await toClipboard(); // the clipboard always has every box closed
+  return { id, x0, y0, x1, y1, image: 'data:image/png;base64,' + (await redactRaw(job.raw, job.regions, job.revealed)).toString('base64') };
+});
 ipcMain.handle('wm', async (_e, d) => { const w = Math.round(d && d.w), h = Math.round(d && d.h); if (!(w > 0 && h > 0)) return null; const p = await pillFor(w, h); return p ? { url: 'data:image/png;base64,' + p.png.toString('base64'), w: p.w, h: p.h } : null; });
 ipcMain.handle('copy', async () => { if (!job || !job.ready) return false; await toClipboard(); return true; });
 // capture mode (rectangle / full screen) and delay are remembered like in the Snipping Tool; the hotkeys follow them
@@ -331,6 +344,36 @@ app.whenReady().then(async () => {
   // Self-test without a screen: node_modules/.bin/electron . --selftest <image.png> <out.png>
   const i = process.argv.indexOf('--selftest');
   console.log('app ready'); ocr = await createOcr(); console.log('ocr created');
+  const bx = process.argv.indexOf('--blurtest'); // manual box test: draw a box in the real editor with real pointer events, check the pixels
+  if (bx > 0) {
+    const sharp = require('sharp'); const raw = fs.readFileSync(process.argv[bx + 1]); const ev = (js) => preview.webContents.executeJavaScript(js); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    let bad = 0; const check = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) bad++; };
+    await onHotkey(raw); while (!job || !job.ready) await wait(200); await wait(600);
+    const before = job.regions.length, m = await sharp(raw).metadata();
+    // a noisy picture area stands for an avatar: the box must replace it, and nothing outside the box may change
+    const box = { x0: 100, y0: 60, x1: 260, y1: 200 };
+    const r = await ev(`kb.addBox(${JSON.stringify(box)})`);
+    check(r && r.id >= 0 && job.regions.length === before + 1, 'addBox adds one region');
+    const orig = await sharp(raw).removeAlpha().raw().toBuffer(), out = await sharp(job.out).removeAlpha().raw().toBuffer(); // job.out carries the watermark: compare far from the corner
+    let inside = 0, n = 0, outside = 0;
+    for (let y = box.y0; y < box.y1; y++) for (let x = box.x0; x < box.x1; x++) { const p = (y * m.width + x) * 3; inside += Math.abs(orig[p] - out[p]) + Math.abs(orig[p + 1] - out[p + 1]) + Math.abs(orig[p + 2] - out[p + 2]); n += 3; }
+    check(inside / n > 3, 'pixels inside the box changed (mean diff ' + (inside / n).toFixed(1) + ')');
+    let ob = 0, on = 0; for (let y = 0; y < m.height - 80; y += 3) for (let x = 0; x < m.width; x += 3) { if (x >= box.x0 - 8 && x < box.x1 + 8 && y >= box.y0 - 8 && y < box.y1 + 8) continue; const p = (y * m.width + x) * 3; if (!regionsHit(job.regions, x, y, before)) { outside += Math.abs(orig[p] - out[p]); ob++; } on++; }
+    check(outside === 0, 'pixels outside every region are untouched');
+    const bad2 = await ev("kb.addBox({x0:5,y0:5,x1:6,y1:6})"); check(bad2 === null, 'a tiny box (accidental click) is refused');
+    const bad3 = await ev("kb.addBox({x0:'a',y0:1,x1:50,y1:50})"); check(bad3 === null, 'garbage input is refused');
+    // the real editor path: pointer events on the drawing layer with the Hide tool
+    await ev("document.querySelector('.tl[data-tool=\"blur\"]').click()"); await wait(150);
+    const cnt = job.regions.length; const eyes0 = await ev("document.querySelectorAll('.eye').length");
+    await ev(`(()=>{ const a=document.getElementById('ann'), r=a.getBoundingClientRect(); const k=r.width/a.width; const fire=(t,x,y)=>a.dispatchEvent(new PointerEvent(t,{clientX:r.left+x*k,clientY:r.top+y*k,button:0,pointerId:1,bubbles:true})); fire('pointerdown',300,60); fire('pointermove',380,120); fire('pointermove',420,160); fire('pointerup',420,160); })()`);
+    await wait(800);
+    check(job.regions.length === cnt + 1, 'dragging with the Hide tool adds a region');
+    check((await ev("document.querySelectorAll('.eye').length")) === eyes0 + 1, 'the box drawn in the editor gets an eye icon (it can be shown again)');
+    // clipboard / copy always has every box closed, even after the person reveals one
+    const id = r.id; job.revealed.add(id); const cb = await composed(new Set()); const cbRaw = await sharp(cb).removeAlpha().raw().toBuffer(); let d2 = 0; for (let y = box.y0; y < box.y1; y++) for (let x = box.x0; x < box.x1; x++) { const p = (y * m.width + x) * 3; d2 += Math.abs(orig[p] - cbRaw[p]); }
+    check(d2 / ((box.x1 - box.x0) * (box.y1 - box.y0)) > 1, 'the clipboard version keeps the manual box closed even if it is revealed in the editor');
+    console.log(bad ? 'BLURTEST FAILED' : 'BLURTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
+  }
   const u = process.argv.indexOf('--uitest'); // UI test: scan an image, drive the naming popup with real key events, check the saved files
   if (u > 0) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-ui-')); app.setPath('pictures', tmp); app.setPath('userData', path.join(tmp, 'ud'));

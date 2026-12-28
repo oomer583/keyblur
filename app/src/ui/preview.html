@@ -40,6 +40,7 @@
  #stage.draw #ann{pointer-events:auto;cursor:crosshair}
  #stage.draw .eye{pointer-events:none}
  #wm{position:absolute;display:none;pointer-events:none;z-index:6;image-rendering:pixelated}
+ #blurbox{position:absolute;display:none;border:2px dashed #ff9500;background:rgba(255,149,0,.18);pointer-events:none}
  #cropbox{position:absolute;display:none;border:2px solid #fff;box-shadow:0 0 0 9999px rgba(0,0,0,.55);pointer-events:none}
  .eye{position:absolute;border:2px solid transparent;cursor:pointer;background:transparent}
  .eye:hover{border:2px dashed #ffcc00}
@@ -71,6 +72,7 @@
  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M15.5 4.5l4 4L8 20l-5 1 1-5z"/><path d="M13.5 6.5l4 4"/></symbol>
  <symbol id="i-hl" viewBox="0 0 24 24"><path d="M17.1 2.1L21.9 6.9L15.54 13.26L10.74 8.46Z"/><path d="M15.7 3.5L20.5 8.3" stroke-width="1.3"/><path d="M10.74 8.46L15.54 13.26L11.51 15.17L8.83 12.49Z" style="fill:var(--hl,#ffcc00);stroke:currentColor;stroke-width:1.4"/><path d="M3 21.4H13" style="stroke:var(--hl,#ffcc00);stroke-width:2.6"/></symbol>
  <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M5 15l9-9 6 6-6 6H9z"/><path d="M10 20h10M9 10l6 6"/></symbol>
+ <symbol id="i-blur" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M7 10h10M7 14h6" stroke-dasharray="1.6 2.2"/></symbol>
  <symbol id="i-crop" viewBox="0 0 24 24"><path d="M6 3v15h15M3 6h15v15"/></symbol>
  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 6L4 11l5 5M4 11h9a6 6 0 010 12"/></symbol>
  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 6l5 5-5 5M20 11h-9a6 6 0 000 12"/></symbol>
@@ -88,6 +90,7 @@
  </div>
  <div class="grp mid">
   <button class="ib tl on" data-tool="select" title="Show / hide a hidden region (click it)"><svg class="ic"><use href="#i-select"/></svg></button>
+  <button class="ib tl" data-tool="blur" title="Hide an area: drag a box over something the scan missed (a name, a picture)"><svg class="ic"><use href="#i-blur"/></svg></button>
   <button class="ib tl" data-tool="pen" title="Pen (click again for colour and size)"><svg class="ic"><use href="#i-pen"/></svg><svg class="ic chev"><use href="#i-chev"/></svg></button>
   <button class="ib tl" data-tool="hl" title="Highlighter (click again for colour and size)"><svg class="ic"><use href="#i-hl"/></svg><svg class="ic chev"><use href="#i-chev"/></svg></button>
   <button class="ib tl" data-tool="eraser" title="Eraser: removes drawings only, never the blur"><svg class="ic"><use href="#i-eraser"/></svg></button>
@@ -109,7 +112,7 @@
  <div class="menu" id="fly"><div class="row" id="sws"></div><label>Size</label><input type="range" id="size" min="2" max="24" value="6"><div id="prev"><i></i></div></div>
 </div>
 <div id="ask"><div id="card"><h3>Name this screenshot</h3><label>Project</label><input id="proj" list="recent" autocomplete="off" placeholder="e.g. keyblur"><datalist id="recent"></datalist><label>Topic (optional)</label><input id="topic" autocomplete="off" placeholder="e.g. login bug"><div class="row"><span>Enter = save · Esc = skip naming</span><button id="go">Save</button></div></div></div>
-<div id="wrap"><div id="stage"><img id="img"><canvas id="ann"></canvas><div id="cropbox"></div><img id="wm" alt=""></div><div id="fog">Scanning…</div></div>
+<div id="wrap"><div id="stage"><img id="img"><canvas id="ann"></canvas><div id="cropbox"></div><div id="blurbox"></div><img id="wm" alt=""></div><div id="fog">Scanning…</div></div>
 <div id="status"><span id="msg">Scanning… the image is blurred until it is ready</span></div>
 <script>
  const $=(i)=>document.getElementById(i); let regions=[], scale=1, revealed=new Set();
@@ -122,9 +125,9 @@ let seenTimer=null;
 function armSeen(){ clearTimeout(seenTimer); seenTimer=setTimeout(()=>{ const stop=()=>{ $('wrap').classList.remove('pulse'); ['mousedown','keydown','wheel'].forEach(t=>window.removeEventListener(t,stop,true)); window.removeEventListener('mousemove',move,true); }; let moved=0; const move=()=>{ if(++moved>6) stop(); }; ['mousedown','keydown','wheel'].forEach(t=>window.addEventListener(t,stop,true)); window.addEventListener('mousemove',move,true); },1200); }
 kb.onReady(({image,regions:r})=>{ regions=r; revealed=new Set(); resetEditor(); $('wrap').classList.remove('pulse'); void $('wrap').offsetWidth; $('wrap').classList.add('pulse'); armSeen(); $('img').src=image; $('fog').style.display='none'; $('copy').disabled=false;
    $('msg').textContent=r.length? r.length+' region(s) hidden · hover a region and click to show/hide it · the clipboard always has the fully redacted picture · Save keeps regions as you see them' : 'No secrets found · the clipboard has the original screenshot';
-   $('img').onload=()=>{ layout(); document.querySelectorAll('.eye').forEach(e=>e.remove());
-     regions.forEach(g=>{ const d=document.createElement('div'); d.className='eye'+(revealed.has(g.id)?' rev':''); d._g=g; place(d); d.innerHTML='<span>👁</span>';
-       d.onclick=async()=>{ $('img').src=await kb.toggle(g.id); d.classList.toggle('rev'); revealed.has(g.id)?revealed.delete(g.id):revealed.add(g.id); }; $('stage').appendChild(d); }); }; });
+   $('img').onload=()=>{ layout(); document.querySelectorAll('.eye').forEach(e=>e.remove()); regions.forEach(mkEye); }; });
+function mkEye(g){ const d=document.createElement('div'); d.className='eye'+(revealed.has(g.id)?' rev':''); d._g=g; place(d); d.innerHTML='<span>👁</span>';
+  d.onclick=async()=>{ $('img').src=await kb.toggle(g.id); d.classList.toggle('rev'); revealed.has(g.id)?revealed.delete(g.id):revealed.add(g.id); }; $('stage').appendChild(d); }
 
 // ---------- top bar: capture mode + delay menus ----------
 let cfg={mode:'rect',delay:0,projectFolders:true};
@@ -145,7 +148,7 @@ const ann=$('ann'), actx=ann.getContext('2d'), hlTmp=document.createElement('can
 const COLORS=['#ff3b30','#ff9500','#ffcc00','#34c759','#0a84ff','#ffffff','#000000'];
 const set={pen:{c:'#ff3b30',s:6},hl:{c:'#ffcc00',s:8}};
 const hlColour=()=>document.documentElement.style.setProperty('--hl',set.hl.c); hlColour();
-let tool=null, strokes=[], undoSt=[], redoSt=[], cur=null, crop=null, pend=null, dragging=false, changed=false;
+let bpend=null, tool=null, strokes=[], undoSt=[], redoSt=[], cur=null, crop=null, pend=null, dragging=false, changed=false;
 $('sws').innerHTML=COLORS.map(c=>'<button class="sw" data-c="'+c+'" style="background:'+c+'"></button>').join('');
 const lw=(t)=>{ t=t||tool; const v=set[t].s*Math.max(1,(ann.width||1200)/1200); return t==='hl'?v*3:v; };
 let wmKey='';
@@ -169,7 +172,7 @@ function flyShow(btn){ const t=btn.dataset.tool, s=set[t]; closeMenus(); documen
 function prevDot(){ const t=tool&&set[tool]?tool:'pen', s=set[t], i=document.querySelector('#prev i'); const d=Math.max(3,s.s*(t==='hl'?1.6:1)); i.style.width=i.style.height=d+'px'; i.style.background=s.c; i.style.opacity=t==='hl'?.6:1; }
 function setTool(t, fromClick){ const btn=document.querySelector('.tl[data-tool="'+t+'"]'); const real=t==='select'?null:t;
   if(fromClick&&tool===real){ if(real==='pen'||real==='hl'){ $('fly').classList.contains('show')?closeMenus():flyShow(btn); return; } if(real){ t='select'; } }
-  tool=t==='select'?null:t; closeMenus(); document.querySelectorAll('.tl').forEach(b=>b.classList.toggle('on',b.dataset.tool===(tool||'select'))); $('stage').classList.toggle('draw',!!tool); if(tool!=='crop') cancelPend(); }
+  tool=t==='select'?null:t; closeMenus(); document.querySelectorAll('.tl').forEach(b=>b.classList.toggle('on',b.dataset.tool===(tool||'select'))); $('stage').classList.toggle('draw',!!tool); if(tool!=='crop') cancelPend(); cancelBlur(); }
 document.querySelectorAll('.tl').forEach(b=>b.onclick=(e)=>{ e.stopPropagation(); setTool(b.dataset.tool,true); });
 $('sws').onclick=(e)=>{ const c=e.target.dataset&&e.target.dataset.c; if(!c||!set[tool]) return; set[tool].c=c; hlColour(); document.querySelectorAll('.sw').forEach(b=>b.classList.toggle('on',b.dataset.c===c)); prevDot(); };
 $('size').oninput=()=>{ if(set[tool]){ set[tool].s=+$('size').value; prevDot(); } };
@@ -177,13 +180,17 @@ function eraseAt(p){ const r=set.pen.s*1.5*Math.max(1,ann.width/1200)+10; const 
 ann.addEventListener('pointerdown',(e)=>{ if(!tool||e.button!==0) return; closeMenus(); try{ ann.setPointerCapture(e.pointerId); }catch(_e){} dragging=true; changed=false; const p=pt(e);
   if(tool==='pen'||tool==='hl'){ snap(); changed=true; cur={t:tool,c:set[tool].c,w:lw(),p:[p]}; strokes.push(cur); render(); }
   else if(tool==='eraser'){ eraseAt(p); }
-  else if(tool==='crop'){ pend={x0:p[0],y0:p[1],x1:p[0],y1:p[1]}; $('cropbar').style.display='none'; placeCrop(); } });
+  else if(tool==='crop'){ pend={x0:p[0],y0:p[1],x1:p[0],y1:p[1]}; $('cropbar').style.display='none'; placeCrop(); }
+  else if(tool==='blur'){ bpend={x0:p[0],y0:p[1],x1:p[0],y1:p[1]}; placeBlur(); } });
 ann.addEventListener('pointermove',(e)=>{ if(!dragging) return; const p=pt(e);
-  if(cur){ cur.p.push(p); render(); } else if(tool==='eraser'){ eraseAt(p); } else if(tool==='crop'&&pend){ pend.x1=Math.max(0,Math.min(ann.width,p[0])); pend.y1=Math.max(0,Math.min(ann.height,p[1])); placeCrop(); } });
-const endDrag=()=>{ if(!dragging) return; dragging=false; if(cur){ cur=null; } if(tool==='crop'&&pend){ if(Math.abs(pend.x1-pend.x0)>8&&Math.abs(pend.y1-pend.y0)>8) $('cropbar').style.display='flex'; else cancelPend(); } if(changed){ commit(); } btns(); };
+  if(cur){ cur.p.push(p); render(); } else if(tool==='eraser'){ eraseAt(p); } else if(tool==='crop'&&pend){ pend.x1=Math.max(0,Math.min(ann.width,p[0])); pend.y1=Math.max(0,Math.min(ann.height,p[1])); placeCrop(); } else if(tool==='blur'&&bpend){ bpend.x1=Math.max(0,Math.min(ann.width,p[0])); bpend.y1=Math.max(0,Math.min(ann.height,p[1])); placeBlur(); } });
+const endDrag=()=>{ if(!dragging) return; dragging=false; if(cur){ cur=null; } if(tool==='blur'&&bpend){ const b=bpend; cancelBlur(); if(Math.abs(b.x1-b.x0)>8&&Math.abs(b.y1-b.y0)>8) addBlurBox(b); } if(tool==='crop'&&pend){ if(Math.abs(pend.x1-pend.x0)>8&&Math.abs(pend.y1-pend.y0)>8) $('cropbar').style.display='flex'; else cancelPend(); } if(changed){ commit(); } btns(); };
 ann.addEventListener('pointerup',endDrag); ann.addEventListener('pointercancel',endDrag);
 function rectOf(r){ return {x:Math.min(r.x0,r.x1),y:Math.min(r.y0,r.y1),w:Math.abs(r.x1-r.x0),h:Math.abs(r.y1-r.y0)}; }
 function placeCrop(){ const b=$('cropbox'); const c=pend?rectOf(pend):crop; if(!c||!ann.width){ b.style.display='none'; return; } const k=ann.getBoundingClientRect().width/ann.width||scale; b.style.display='block'; b.style.left=c.x*k+'px'; b.style.top=c.y*k+'px'; b.style.width=c.w*k+'px'; b.style.height=c.h*k+'px'; }
+function placeBlur(){ const b=$('blurbox'); if(!bpend||!ann.width){ b.style.display='none'; return; } const c=rectOf(bpend), k=ann.getBoundingClientRect().width/ann.width||scale; b.style.display='block'; b.style.left=c.x*k+'px'; b.style.top=c.y*k+'px'; b.style.width=c.w*k+'px'; b.style.height=c.h*k+'px'; }
+function cancelBlur(){ bpend=null; placeBlur(); }
+async function addBlurBox(b){ const r=await kb.addBox(b); if(!r) return; const g={id:r.id,x0:r.x0,y0:r.y0,x1:r.x1,y1:r.y1}; regions.push(g); $('img').src=r.image; mkEye(g); $('msg').textContent='Area hidden · hover it and click to show it again · the clipboard has every box closed'; }
 function cancelPend(){ pend=null; $('cropbar').style.display='none'; placeCrop(); }
 $('cropok').onclick=()=>{ if(!pend) return; const c=rectOf(pend); crop={x:Math.round(c.x),y:Math.round(c.y),w:Math.round(c.w),h:Math.round(c.h)}; pend=null; $('cropbar').style.display='none'; placeCrop(); btns(); commit(); setTool('select'); };
 $('cropno').onclick=cancelPend; $('cropreset').onclick=()=>{ crop=null; placeCrop(); btns(); commit(); };

@@ -3,6 +3,7 @@ contextBridge.exposeInMainWorld('kb', {
   onScanning: (f) => ipcRenderer.on('scanning', f),
   onReady: (f) => ipcRenderer.on('ready', (_e, d) => f(d)),
   toggle: (id) => ipcRenderer.invoke('toggle', id),
+  addBox: (b) => ipcRenderer.invoke('addbox', b),
   save: (n) => ipcRenderer.invoke('save', n),
   recent: () => ipcRenderer.invoke('recent'),
   edit: (d) => ipcRenderer.invoke('edit', d),
