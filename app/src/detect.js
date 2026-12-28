@@ -116,7 +116,11 @@ function entropyCandidates(line) {
     // Two ordinary words glued by OCR ("Loglar1yapistirirken": the "ı" read as "1", the space too small to see) look like a token.
     // A random key has many digits or many capitals; one digit and at most one capital is prose, not a key.
     { const digits = (tok.match(/\d/g) || []).length, caps = (tok.match(/[A-Z]/g) || []).length;
-      if (digits <= 1 && caps <= 1 && !/[+\/=]/.test(tok)) continue; }
+      if (digits <= 1 && caps <= 1 && !/[+\/=]/.test(tok)) continue;
+      // Longer glued prose or a CamelCase user name ("FakeInteraction4417") is the same thing: one long run of lowercase letters
+      // with only a few capitals and digits. A random key never has that (its characters are spread over the whole alphabet).
+      let run = 0, longest = 0; for (const ch of tok) { if (/[a-zçğıöşü]/.test(ch)) { run++; if (run > longest) longest = run; } else run = 0; }
+      if (longest >= 10 && caps >= 1 && digits <= 4 && digits + caps <= 0.35 * tok.length && !/[+\/=]/.test(tok.replace(/(^|[^A-Za-z0-9])[ur]\//g, '$1'))) continue; }
     if (isPlainUrlPath(line, m.index, tok)) continue;
     out.push(['entropy', m.index + off, m.index + off + tok.length]);
   }
