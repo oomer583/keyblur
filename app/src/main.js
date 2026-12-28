@@ -1,14 +1,14 @@
 'use strict';
 // keyblur main process: global hotkey -> capture the screen -> scan locally -> auto-copy the REDACTED image.
 // The raw screenshot is never written to disk or to the clipboard. All work is local, nothing uses the network.
-const { app, session, BrowserWindow, globalShortcut, desktopCapturer, screen, clipboard, ClipboardItem, nativeImage, ipcMain, Tray, Menu, Notification } = require('electron');
+const { app, session, BrowserWindow, globalShortcut, desktopCapturer, screen, clipboard, ClipboardItem, nativeImage, ipcMain, Tray, Menu, Notification, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { createOcr } = require('./ocr');
 const { detectFromLines } = require('./detect');
 const { redact: redactRaw, mergeBoxes } = require('./redact');
-const { watermark } = require('./watermark');
+const { watermark, pillFor } = require('./watermark');
 const names = require('./names');
 const redact = async (...a) => watermark(await redactRaw(...a));
 
@@ -41,7 +41,7 @@ async function scan(raw) {
 
 function showPreview() {
   if (preview && !preview.isDestroyed()) return; // already open: the caller shows it without taking focus
-  preview = new BrowserWindow({ width: 1100, height: 720, show: false, title: 'keyblur', webPreferences: { preload: path.join(__dirname, 'ui', 'preload.js'), contextIsolation: true, sandbox: false, spellcheck: false } });
+  preview = new BrowserWindow({ width: 1100, height: 720, show: false, title: 'keyblur', icon: path.join(__dirname, '..', 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon-256.png'), webPreferences: { preload: path.join(__dirname, 'ui', 'preload.js'), contextIsolation: true, sandbox: false, spellcheck: false } });
   preview.setMenuBarVisibility(false);
   preview.loadFile(path.join(__dirname, 'ui', 'preview.html'));
   preview.on('focus', () => preview.flashFrame(false));
@@ -58,8 +58,69 @@ function notify(body) {
   lastNote.show();
 }
 
+// Region selector (MIT library electron-screenshots, see THIRD_PARTY.md). SECURITY: the library would write the RAW image to the
+// clipboard on OK and to a file on Save. We cancel both defaults and send the image through keyblur's scan first.
+let selector = null, cleanShot = null; // cleanShot = the screen BEFORE the overlay opens (no drawings on it): secrets are searched there
+async function cropClean(raw, data) { // cut the clean full-screen shot to the rectangle the person selected
+  try {
+    const sharp = require('sharp'); const m = await sharp(raw).metadata(); const d = data && data.display, b = data && data.bounds;
+    if (!d || !b || !d.width || !d.height) return null;
+    const sx = m.width / d.width, sy = m.height / d.height;
+    const left = Math.max(0, Math.round(b.x * sx)), top = Math.max(0, Math.round(b.y * sy));
+    const width = Math.min(m.width - left, Math.round(b.width * sx)), height = Math.min(m.height - top, Math.round(b.height * sy));
+    if (width < 4 || height < 4) return null;
+    return await sharp(raw).extract({ left, top, width, height }).png().toBuffer();
+  } catch (e) { console.error('keyblur: crop failed', e); return null; }
+}
+function getSelector() {
+  if (selector) return selector;
+  require('./patch-selector')(); // must run before the library creates its overlay view (it reads preload.js then)
+  const Screenshots = require('electron-screenshots');
+  selector = new (Screenshots.default || Screenshots)({ singleWindow: true }); // library logs only when DEBUG=electron-screenshots is set
+  // SECURITY: the library would write the RAW image to the clipboard on OK and to a file on Save. We cancel both and
+  // send the image through keyblur's scan. The scan runs on the CLEAN crop, so drawings (arrows, text) can never hide a secret from it.
+  const viaScan = async (e, buf, data) => {
+    e.preventDefault(); hideBar(); flowShots = null;
+    console.log('keyblur: selection received,', buf && buf.length, 'bytes, bounds', JSON.stringify(data && data.bounds), 'display', JSON.stringify(data && data.display));
+    const clean = cleanShot; cleanShot = null;
+    try {
+      await selector.endCapture();
+      console.log('keyblur: overlay closed, clean shot', clean ? 'yes' : 'NO');
+      const crop = clean ? await cropClean(clean, data) : null;
+      console.log('keyblur: crop', crop ? 'ok' : 'failed (scanning the drawn image instead)');
+      await onHotkey(crop || buf, crop ? buf : null);
+      console.log('keyblur: scan done');
+    } catch (err) { console.error('keyblur HATA:', err); try { clipboard.writeText(''); } catch (_e) { /* ignore */ } }
+  };
+  { // the overlay is a web page: show its console errors in the terminal (a stuck OK has no other trace)
+    const wc = selector.$view.webContents;
+    wc.on('console-message', (...a) => { const d = a[0] && a[0].message !== undefined ? a[0] : { level: a[1], message: a[2] }; console.log('keyblur overlay:', d.level, String(d.message).slice(0, 300)); });
+    wc.on('render-process-gone', (_e, d) => console.error('keyblur overlay: render process gone', d && d.reason));
+    wc.on('preload-error', (_e, f, err) => console.error('keyblur overlay: preload error', f, err));
+  }
+  { // the overlay only SELECTS an area now: no drawing tools, no pixel magnifier, plain crosshair. Editing happens in the preview, after the blur.
+    const css = `.screenshots-operations-buttons .screenshots-button:not(:has(.icon-ok)):not(:has(.icon-cancel)){display:none!important}
+      .screenshots-operations-divider,.screenshots-option,.screenshots-sizecolor,.screenshots-magnifier{display:none!important}
+      body,.screenshots-background,.screenshots-background *{cursor:crosshair!important}`;
+    const wc = selector.$view.webContents;
+    const inject = () => wc.insertCSS(css).catch((e) => console.error('keyblur: overlay style failed', e.message));
+    wc.on('did-finish-load', inject); if (!wc.isLoading()) inject();
+  }
+  selector.on('ok', viaScan);
+  selector.on('save', viaScan); // Save button = same safe path (no raw file on disk)
+  selector.on('cancel', () => { cleanShot = null; flowShots = null; hideBar(); });
+  return selector;
+}
+const startSelect = async () => {
+  console.log('keyblur: opening selector');
+  flowShots = { full: null };
+  try { cleanShot = await captureScreen(); flowShots.full = cleanShot; } catch (_e) { cleanShot = null; } // taken before the overlay is shown
+  if (cfgGet().mode === 'window') { showBar('window'); return startWinPick(); } // the mode chosen last time stays until you change it
+  return getSelector().startCapture().then(() => showBar('rect')).catch((e) => { console.error('keyblur: selector failed, using full screen:', e); cleanShot = null; hideBar(); safe(); });
+};
+
 const safe = () => onHotkey().catch((e) => { console.error("keyblur HATA:", e); try { clipboard.writeText(""); } catch {} });
-async function onHotkey(testRaw) {
+async function onHotkey(testRaw, annotated) {
   if (!testRaw && preview && !preview.isDestroyed()) preview.hide(); // never capture our own window
   if (!testRaw) await new Promise((r) => setTimeout(r, 150));
   let raw;
@@ -76,11 +137,17 @@ async function onHotkey(testRaw) {
   send('scanning');
   const t0 = Date.now();
   const r = await scan(raw);
-  job = { raw, regions: r.regions, revealed: r.revealed, out: r.out, ready: true };
+  if (annotated) { // drawings: same area, same regions. Resize to the clean crop's size so the region coordinates fit, then blur there.
+    const sharp = require('sharp'); const m = await sharp(raw).metadata();
+    raw = await sharp(annotated).resize(m.width, m.height, { fit: 'fill' }).png().toBuffer();
+    r.out = await redact(raw, r.regions, r.revealed);
+  }
+  job = { raw, regions: r.regions, revealed: r.revealed, out: r.out, ready: true, edit: { ann: null, crop: null } };
   await clipboard.write([new ClipboardItem({ 'image/png': new Blob([r.out], { type: 'image/png' }) })]); // clipboard: ALWAYS all regions closed, whatever is toggled later (Electron 45: write() takes ClipboardItem[])
   notify(`Screenshot captured (${((Date.now() - t0) / 1000).toFixed(1)} s). The clipboard has the fully redacted image. Click to edit.`);
   if (preview && !preview.isDestroyed()) { preview.flashFrame(true); } // the taskbar button blinks until you open the window (the focus handler stops it)
-  send('ready', { image: 'data:image/png;base64,' + r.out.toString('base64'), regions: r.regions.map(({ id, x0, y0, x1, y1 }) => ({ id, x0, y0, x1, y1 })) });
+  const plain = await redactRaw(raw, r.regions, r.revealed);
+  send('ready', { image: 'data:image/png;base64,' + plain.toString('base64'), regions: r.regions.map(({ id, x0, y0, x1, y1 }) => ({ id, x0, y0, x1, y1 })) });
 }
 
 ipcMain.handle('toggle', async (_e, id) => {
@@ -88,16 +155,142 @@ ipcMain.handle('toggle', async (_e, id) => {
   job.revealed.has(id) ? job.revealed.delete(id) : job.revealed.add(id);
   job.out = await redact(job.raw, job.regions, job.revealed);
   // the clipboard is NOT touched here: it always holds the fully redacted image (copy = for pasting into chats/AI)
-  return 'data:image/png;base64,' + job.out.toString('base64');
+  return 'data:image/png;base64,' + (await redactRaw(job.raw, job.regions, job.revealed)).toString('base64'); // the preview shows the watermark as an overlay above the drawings
 });
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 const readSettings = () => { try { return JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch (_e) { return {}; } };
 ipcMain.handle('recent', () => readSettings().recent || []);
+// The edited picture = (redacted base) + (drawing layer) + (crop). Drawings sit ABOVE the blur and the eraser only removes drawings,
+// so nothing the editor does can ever uncover a hidden region. The clipboard version always uses the base with ALL regions closed.
+async function composed(revealedSet) {
+  const sharp = require('sharp');
+  let img = await redactRaw(job.raw, job.regions, revealedSet); // no watermark yet: it goes on LAST, above drawings and after the crop
+  const m = await sharp(img).metadata(); const e = job.edit || {};
+  if (e.ann) { const ann = await sharp(e.ann).resize(m.width, m.height, { fit: 'fill' }).png().toBuffer(); img = await sharp(img).composite([{ input: ann }]).png().toBuffer(); }
+  if (e.crop) {
+    const c = e.crop; const left = Math.max(0, Math.min(m.width - 2, Math.round(c.x))), top = Math.max(0, Math.min(m.height - 2, Math.round(c.y)));
+    const width = Math.max(2, Math.min(m.width - left, Math.round(c.w))), height = Math.max(2, Math.min(m.height - top, Math.round(c.h)));
+    img = await sharp(img).extract({ left, top, width, height }).png().toBuffer();
+  }
+  return watermark(img);
+}
+const toClipboard = async () => { const b = await composed(new Set()); await clipboard.write([new ClipboardItem({ 'image/png': new Blob([b], { type: 'image/png' }) })]); };
+ipcMain.handle('edit', async (_e, d) => { // d = { ann: dataURL|null (drawing layer, natural size), crop: {x,y,w,h}|null }
+  if (!job || !job.ready) return false;
+  const ann = d && typeof d.ann === 'string' && d.ann.startsWith('data:image/png;base64,') ? Buffer.from(d.ann.slice(22), 'base64') : null;
+  const c = d && d.crop; const crop = c && [c.x, c.y, c.w, c.h].every(Number.isFinite) ? { x: c.x, y: c.y, w: c.w, h: c.h } : null;
+  job.edit = { ann, crop };
+  await toClipboard(); // like the Snipping Tool: every change is copied again
+  return true;
+});
+ipcMain.handle('wm', async (_e, d) => { const w = Math.round(d && d.w), h = Math.round(d && d.h); if (!(w > 0 && h > 0)) return null; const p = await pillFor(w, h); return p ? { url: 'data:image/png;base64,' + p.png.toString('base64'), w: p.w, h: p.h } : null; });
+ipcMain.handle('copy', async () => { if (!job || !job.ready) return false; await toClipboard(); return true; });
+// capture mode (rectangle / full screen) and delay are remembered like in the Snipping Tool; the hotkeys follow them
+const saveMode = (m) => { const st = readSettings(); st.mode = m === 'window' ? 'window' : 'rect'; try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e) { /* not critical */ } };
+const cfgGet = () => { const st = readSettings(); return { mode: st.mode === 'window' ? 'window' : 'rect', delay: [0, 3, 5, 10].includes(st.delay) ? st.delay : 0, projectFolders: st.projectFolders !== false }; };
+ipcMain.handle('cfg-get', () => cfgGet());
+ipcMain.on('open-folder', () => { shell.openPath(outDir()); });
+ipcMain.handle('cfg-set', (_e, c) => { const st = readSettings(); st.delay = c && [0, 3, 5, 10].includes(c.delay) ? c.delay : 0; st.projectFolders = !(c && c.projectFolders === false); try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e2) { /* not critical */ } return cfgGet(); });
+
+// Capture bar (like the Snipping Tool's): after New / the hotkey a small bar sits at the top with Rectangle / Window / Full screen / Cancel.
+// Everything is captured BEFORE the bar and the overlay appear (clean full screen + the window that was in front), so they never show up in the picture.
+let bar = null, flowShots = null;
+const sharp = require('sharp');
+let testWins = null; // tests only: fake window list
+// open windows, front to back, in physical screen pixels (title-less shell windows, minimized windows and our own windows left out)
+function listWindows() {
+  if (testWins) return testWins;
+  try {
+    const NS = require('node-screenshots');
+    const own = new Set([process.pid, ...app.getAppMetrics().map((m) => m.pid)]);
+    let wins = NS.Window.all();
+    const fi = wins.findIndex((w) => { try { return w.isFocused(); } catch (_e) { return false; } });
+    if (fi > wins.length / 2) wins = wins.reverse(); // the focused window is near the front: make sure the list really is front to back
+    const ok = (w) => { try { return !w.isMinimized() && w.width() > 40 && w.height() > 30 && !own.has(w.pid()) && String(w.title()).trim() !== ''; } catch (_e) { return false; } };
+    return wins.filter(ok).map((w) => ({ x: w.x(), y: w.y(), w: w.width(), h: w.height(), title: String(w.title()) }));
+  } catch (e) { console.error('keyblur: window list failed:', e.message); return []; }
+}
+let winPickWin = null, winRects = [], barMode = 'rect';
+const closeWinPick = () => { if (winPickWin && !winPickWin.isDestroyed()) winPickWin.close(); winPickWin = null; };
+function startWinPick() {
+  closeWinPick();
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()), sf = d.scaleFactor;
+  const o = process.platform === 'win32' ? screen.dipToScreenPoint({ x: d.bounds.x, y: d.bounds.y }) : { x: d.bounds.x * sf, y: d.bounds.y * sf };
+  const W = Math.round(d.size.width * sf), H = Math.round(d.size.height * sf);
+  winRects = listWindows().map((w) => { const x0 = Math.max(0, w.x - o.x), y0 = Math.max(0, w.y - o.y), x1 = Math.min(W, w.x + w.w - o.x), y1 = Math.min(H, w.y + w.h - o.y); return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, title: w.title }; }).filter((w) => w.w > 20 && w.h > 20);
+  // what a click captures: the window plus every window in front of it that overlaps it, each one whole (like the screen looks there)
+  const hits = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  winRects.forEach((w, i) => {
+    let x0 = w.x, y0 = w.y, x1 = w.x + w.w, y1 = w.y + w.h;
+    for (let j = 0; j < i; j++) { const f = winRects[j]; if (hits(w, f)) { x0 = Math.min(x0, f.x); y0 = Math.min(y0, f.y); x1 = Math.max(x1, f.x + f.w); y1 = Math.max(y1, f.y + f.h); } }
+    w.cap = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  });
+  console.log('keyblur: window pick,', winRects.length, 'windows');
+  winPickWin = new BrowserWindow({ x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height, frame: false, transparent: true, resizable: false, movable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false, show: false, webPreferences: { preload: path.join(__dirname, 'ui', 'winpick-preload.js'), contextIsolation: true, sandbox: true } });
+  winPickWin.setAlwaysOnTop(true, 'screen-saver');
+  winPickWin.loadFile(path.join(__dirname, 'ui', 'winpick.html'));
+  winPickWin.webContents.once('did-finish-load', () => {
+    if (!winPickWin || winPickWin.isDestroyed()) return;
+    winPickWin.webContents.send('wins', winRects.map((w) => ({ x: w.x / sf, y: w.y / sf, w: w.w / sf, h: w.h / sf, c: { x: w.cap.x / sf, y: w.cap.y / sf, w: w.cap.w / sf, h: w.cap.h / sf }, t: w.title })));
+    winPickWin.show(); winPickWin.focus();
+    if (bar && !bar.isDestroyed()) bar.setAlwaysOnTop(true, 'screen-saver', 1);
+  });
+  winPickWin.on('closed', () => { winPickWin = null; });
+}
+ipcMain.on('winpick', async (_e, i) => {
+  const shots = flowShots, w = winRects[i];
+  if (!shots || !shots.full || !w) return;
+  closeWinPick(); hideBar(); flowShots = null; cleanShot = null;
+  let png;
+  try { png = await sharp(shots.full).extract({ left: Math.round(w.cap.x), top: Math.round(w.cap.y), width: Math.round(w.cap.w), height: Math.round(w.cap.h) }).png().toBuffer(); }
+  catch (e) { console.error('keyblur: window crop failed, using the full screen:', e.message); png = shots.full; }
+  setTimeout(() => onHotkey(png).catch((e2) => console.error('keyblur HATA:', e2)), 120);
+});
+ipcMain.on('winpick-cancel', () => { closeWinPick(); hideBar(); flowShots = null; cleanShot = null; });
+function showBar(mode) {
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const W = 190, H = 62;
+  if (bar && !bar.isDestroyed()) bar.close();
+  barMode = mode === 'window' ? 'window' : 'rect';
+  bar = new BrowserWindow({ width: W, height: H, x: Math.round(d.bounds.x + (d.bounds.width - W) / 2), y: d.bounds.y + 20, frame: false, transparent: true, resizable: false, movable: false, skipTaskbar: true, focusable: false, alwaysOnTop: true, hasShadow: false, show: false, webPreferences: { preload: path.join(__dirname, 'ui', 'bar-preload.js'), contextIsolation: true, sandbox: true } });
+  bar.setAlwaysOnTop(true, 'screen-saver', 1);
+  bar.loadFile(path.join(__dirname, 'ui', 'bar.html'));
+  bar.webContents.once('did-finish-load', () => { if (bar && !bar.isDestroyed()) bar.webContents.send('mode', barMode); });
+  bar.once('ready-to-show', () => { if (bar && !bar.isDestroyed()) { bar.showInactive(); bar.setAlwaysOnTop(true, 'screen-saver', 1); } });
+  bar.on('closed', () => { bar = null; });
+}
+ipcMain.on('bar-resize', (_e, extra) => { if (bar && !bar.isDestroyed()) { const b = bar.getBounds(); bar.setBounds({ x: b.x, y: b.y, width: Math.max(b.width, 230), height: 62 + (Number(extra) || 0) }); } });
+const hideBar = () => { if (bar && !bar.isDestroyed()) bar.close(); };
+const setBarMode = (m) => { barMode = m; saveMode(m); if (bar && !bar.isDestroyed()) bar.webContents.send('mode', m); };
+ipcMain.on('bar-act', async (_e, act) => {
+  if (act === 'rect') { // back to the rectangle overlay (e.g. after Window)
+    if (barMode === 'rect' || !flowShots) return;
+    closeWinPick(); setBarMode('rect'); cleanShot = flowShots.full;
+    return getSelector().startCapture().catch((e) => console.error('keyblur: selector failed:', e));
+  }
+  if (act === 'window') { // the overlay is replaced by the window picker: hover a window, click it
+    if (barMode === 'window' || !flowShots) return;
+    setBarMode('window'); try { if (selector) await selector.endCapture(); } catch (_e2) { /* already closed */ }
+    return startWinPick();
+  }
+  const shots = flowShots; flowShots = null; cleanShot = null; // full screen or cancel
+  closeWinPick(); hideBar();
+  try { if (selector) await selector.endCapture(); } catch (_e2) { /* already closed */ }
+  if (act === 'cancel' || !shots || !shots.full) return;
+  setTimeout(() => onHotkey(shots.full).catch((e) => console.error('keyblur HATA:', e)), 150);
+});
+async function startFlow() { const c = cfgGet(); if (preview && !preview.isDestroyed() && preview.isVisible()) { preview.hide(); await new Promise((r) => setTimeout(r, 250)); } if (c.delay) await new Promise((r) => setTimeout(r, c.delay * 1000)); return startSelect(); }
+ipcMain.on('newshot', () => { if (preview && !preview.isDestroyed()) preview.hide(); setTimeout(() => startFlow(), 250); });
 ipcMain.handle('save', async (_e, n) => {
   if (!job || !job.ready) return null;
   // n = { project, topic } from the naming popup; null/empty = skipped (timestamp only)
-  const f = names.uniquePath(outDir(), n || {});
-  fs.writeFileSync(f, job.out); // the saved FILE shows regions as toggled (opened ones stay readable), the clipboard never does
+  // One folder per project (can be switched off): the name typed in the popup is the folder; the popup remembers it, so everything goes
+  // to the same folder until a different project name is typed. A skipped popup keeps using the last project (timestamp-only file name).
+  let dir = outDir();
+  const st0 = readSettings(); const active = (n && n.project) || (st0.recent && st0.recent[0]) || '';
+  if (cfgGet().projectFolders && names.clean(active)) { dir = path.join(dir, names.clean(active)); fs.mkdirSync(dir, { recursive: true }); }
+  const f = names.uniquePath(dir, n || {});
+  fs.writeFileSync(f, await composed(job.revealed)); // the saved FILE shows regions as toggled (opened ones stay readable), the clipboard never does
   if (n && n.project) { // only the project NAME is remembered, never the image
     const st = readSettings(); st.recent = names.pushRecent(st.recent, n.project);
     try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e) { /* not critical */ }
@@ -124,7 +317,7 @@ app.whenReady().then(async () => {
     const raw = fs.readFileSync(process.argv[u + 1]); const ev = (js) => preview.webContents.executeJavaScript(js); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const key = (k) => ev(`dispatchEvent(new KeyboardEvent('keydown',{key:'${k}',bubbles:true}))`);
     let bad = 0; const check = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) bad++; };
-    const files = () => fs.readdirSync(path.join(tmp, 'keyblur'));
+    const files = () => fs.readdirSync(path.join(tmp, 'keyblur'), { recursive: true }).filter((x) => x.endsWith('.png')); // project folders: files live in keyblur/<project>/
     for (const round of ['named', 'skipped', 'named again']) {
       await onHotkey(raw); while (!job || !job.ready) await wait(200); await wait(400);
       await key('Enter'); await wait(300);
@@ -135,11 +328,117 @@ app.whenReady().then(async () => {
       await wait(600);
     }
     const f = files().sort(); console.log(f);
-    check(f.length === 3, '3 files saved'); check(!f.some((x) => x.includes('(')), 'no (2) style names'); check(f.filter((x) => /^\d{4}-\d\d-\d\d \d\d-\d\d(-\d\d(-\d{3})?)?\.png$/.test(x)).length === 1, 'skipped one has timestamp only');
+    check(f.length === 3, '3 files saved'); check(f.every((x) => x.startsWith('My Project')), 'all three are inside the folder "My Project" (a skipped popup keeps the last project)'); check(!f.some((x) => x.includes('(')), 'no (2) style names'); const base = f.map((x) => path.basename(x)); check(base.filter((x) => /^\d{4}-\d\d-\d\d \d\d-\d\d(-\d\d(-\d{3})?)?\.png$/.test(x)).length === 1, 'skipped one has timestamp only');
     check(f.filter((x) => / My Project login bug\.png$/.test(x)).length === 2, 'named files: "<stamp> My Project login bug.png" (illegal chars removed)');
     check(JSON.parse(fs.readFileSync(path.join(tmp, 'ud', 'settings.json'), 'utf8')).recent[0] === 'My Project', 'project remembered');
     check(fs.statSync(path.join(tmp, 'keyblur', f[0])).size > 1000, 'file is a real image');
     console.log(bad ? 'UITEST FAILED' : 'UITEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
+  }
+  const et = process.argv.indexOf('--edittest'); // editor test: draw / erase / undo / crop through real pointer events, check the clipboard + that blur is never uncovered
+  if (et > 0) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-edit-')); app.setPath('pictures', tmp); app.setPath('userData', path.join(tmp, 'ud'));
+    const raw = fs.readFileSync(process.argv[et + 1]); const wait = (ms) => new Promise((r) => setTimeout(r, ms)); const sharp = require('sharp');
+    const ev = (js) => preview.webContents.executeJavaScript(js); let bad = 0; const check = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) bad++; };
+    await onHotkey(raw); while (!job || !job.ready) await wait(200); await wait(600);
+    const same = async (a, b) => { const A = await sharp(a).ensureAlpha().raw().toBuffer({ resolveWithObject: true }), B = await sharp(b).ensureAlpha().raw().toBuffer({ resolveWithObject: true }); return A.info.width === B.info.width && A.info.height === B.info.height && A.data.equals(B.data); };
+    const regionHidden = async (buf) => { const rg = job.regions[0]; const mt = await sharp(raw).metadata(); const left = Math.max(0, Math.round(rg.x0)), top = Math.max(0, Math.round(rg.y0)); const box = { left, top, width: Math.max(2, Math.min(mt.width - left, Math.round(rg.x1 - rg.x0))), height: Math.max(2, Math.min(mt.height - top, Math.round(rg.y1 - rg.y0))) }; console.log('  region box', JSON.stringify(box), 'clip', JSON.stringify((({ width, height }) => ({ width, height }))(await sharp(buf).metadata())), 'raw', mt.width, mt.height); const A = await sharp(buf).extract(box).removeAlpha().raw().toBuffer(), B = await sharp(raw).extract(box).removeAlpha().raw().toBuffer(); let d = 0; for (let i = 0; i < A.length; i++) d += Math.abs(A[i] - B[i]); return d / A.length > 8; };
+    const clipBuf = async () => { const it = await clipboard.read(); const bl = await it[0].getType('image/png'); return Buffer.from(await bl.arrayBuffer()); };
+    const ptr = (type, x, y) => ev(`document.getElementById('ann').dispatchEvent(new PointerEvent('${type}',{clientX:${x},clientY:${y},button:0,pointerId:7,bubbles:true}))`);
+    const rect = await ev("JSON.stringify(document.getElementById('ann').getBoundingClientRect())").then(JSON.parse);
+    const g = job.regions[0]; const k = rect.width / (await sharp(raw).metadata()).width;
+    const gx = rect.left + ((g.x0 + g.x1) / 2) * k, gy = rect.top + ((g.y0 + g.y1) / 2) * k;
+    check(job.regions.length > 0, 'has regions: ' + job.regions.length);
+    await ev("document.querySelector('[data-tool=pen]').click()");
+    await ptr('pointerdown', gx - 30, gy); await ptr('pointermove', gx, gy + 2); await ptr('pointermove', gx + 30, gy); await ptr('pointerup', gx + 30, gy); await wait(600);
+    check(!!job.edit.ann, 'pen stroke reached the main process');
+    const c1 = await clipBuf(); check(!c1.equals(job.out), 'clipboard now has the drawing');
+    check((await sharp(c1).metadata()).width === (await sharp(job.out).metadata()).width, 'drawing layer has the same size as the picture');
+    await ev("document.querySelector('[data-tool=eraser]').click()");
+    await ptr('pointerdown', gx, gy + 1); await ptr('pointerup', gx, gy + 1); await wait(600);
+    check(job.edit.ann === null, 'eraser removed the stroke');
+    const c2 = await clipBuf(); check(await regionHidden(c2) && (await sharp(c2).metadata()).width === (await sharp(job.out).metadata()).width, 'after erasing, the secret region is still blurred in the clipboard (eraser never uncovers it)');
+    await ev("document.getElementById('b-undo').click()"); await wait(600);
+    check(!!job.edit.ann, 'undo brings the stroke back');
+    await ev("document.getElementById('b-redo').click()"); await wait(600);
+    check(job.edit.ann === null, 'redo erases it again');
+    await ev("document.querySelector('[data-tool=crop]').click()");
+    await ptr('pointerdown', rect.left + 10, rect.top + 10); await ptr('pointermove', rect.left + 210, rect.top + 110); await ptr('pointerup', rect.left + 210, rect.top + 110); await wait(200);
+    await ev("document.getElementById('cropok').click()"); await wait(600);
+    const mm = await sharp(await clipBuf()).metadata(); check(!!job.edit.crop && mm.width < (await sharp(job.out).metadata()).width && mm.width > 50, 'crop shrinks the clipboard picture: ' + mm.width + 'x' + mm.height);
+    await ev("document.getElementById('cropreset').click()"); await wait(600); { const c3 = await clipBuf(); check((await sharp(c3).metadata()).width === (await sharp(job.out).metadata()).width && await regionHidden(c3), 'reset crop = full size again, region still blurred'); };
+    { // the watermark must survive scribbles over it and a crop that would cut it off
+      const mt = await sharp(raw).metadata(); const pl = await pillFor(mt.width, mt.height);
+      if (!pl) { console.log('  (picture too small for a watermark, skipped)'); } else {
+        await ev("document.querySelector('[data-tool=pen]').click()"); await ev("(()=>{const z=document.getElementById('size'); z.value=24; z.dispatchEvent(new Event('input'));})()");
+        for (let yy = pl.top - 4; yy <= pl.top + pl.h + 4; yy += 12) { await ptr('pointerdown', rect.left + (pl.left - 20) * k, rect.top + yy * k); await ptr('pointermove', rect.left + (pl.left + pl.w / 2) * k, rect.top + yy * k); await ptr('pointermove', rect.left + (pl.left + pl.w + 8) * k, rect.top + yy * k); await ptr('pointerup', rect.left + (pl.left + pl.w + 8) * k, rect.top + yy * k); }
+        await wait(700);
+        const cb = await clipBuf(); const cm = await sharp(cb).metadata();
+        const px = await sharp(cb).extract({ left: pl.left, top: pl.top, width: pl.w, height: pl.h }).removeAlpha().raw().toBuffer(); let white = 0; for (let i = 0; i < px.length; i += 3) if (px[i] > 235 && px[i + 1] > 235 && px[i + 2] > 235) white++;
+        check(cm.width === mt.width && white > 25, 'watermark text is still on top after scribbling a thick stroke over it (' + white + ' white px)');
+        await ev("document.getElementById('b-undo').click()"); await wait(300);
+      }
+    }
+    if (process.env.KB_SHOT) { await ev("document.querySelector('[data-tool=pen]').click()"); await ptr('pointerdown', gx - 80, gy - 40); await ptr('pointermove', gx + 60, gy - 20); await ptr('pointerup', gx + 60, gy - 20); await wait(300);
+      await ev("document.querySelector('[data-tool=hl]').click()"); for (let r = 0; r < 2; r++) { const yy = gy + 40 + r * 26; await ptr('pointerdown', gx - 90, yy); await ptr('pointermove', gx - 20, yy + 3); await ptr('pointermove', gx + 90, yy - 2); await ptr('pointerup', gx + 90, yy - 2); }
+      await ev("document.querySelector('[data-tool=hl]').click()"); await ev("document.querySelectorAll('.sw')[4].click()"); await wait(300); await ev("document.querySelector('[data-tool=hl]').click()"); await ptr('pointerdown', gx - 60, gy + 100); await ptr('pointermove', gx - 55, gy + 150); await ptr('pointerup', gx - 55, gy + 150); await wait(500); const img = await preview.webContents.capturePage(); fs.writeFileSync(process.env.KB_SHOT, img.toPNG()); }
+    console.log(bad ? 'EDITTEST FAILED' : 'EDITTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
+  }
+  const bt = process.argv.indexOf('--bartest'); // capture bar + window picker test
+  if (bt > 0) {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const raw = fs.readFileSync(process.argv[bt + 1]); let bad = 0; const check = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) bad++; };
+    flowShots = { full: raw }; showBar(); await wait(2500);
+    check(bar && !bar.isDestroyed() && bar.isVisible(), 'bar window is visible');
+    if (process.env.KB_SHOT && bar) { fs.writeFileSync(process.env.KB_SHOT, (await bar.webContents.capturePage()).toPNG()); await bar.webContents.executeJavaScript("document.getElementById('mode').click()"); await wait(700); fs.writeFileSync(process.env.KB_SHOT + '.menu.png', (await bar.webContents.capturePage()).toPNG()); await bar.webContents.executeJavaScript("document.onclick()"); await wait(300); }
+    ipcMain.emit('bar-act', {}, 'cancel'); await wait(800); check(!bar && !job, 'cancel closes the bar and captures nothing');
+    // window mode: three fake windows, front to back: terminal on top of chrome on top of notepad (physical px)
+    // front to back. Terminal sticks out to the right/bottom of Chrome; Notepad is behind both and does not touch Photos
+    testWins = [{ x: 400, y: 100, w: 300, h: 150, title: 'Terminal' }, { x: 20, y: 20, w: 500, h: 200, title: 'Chrome' }, { x: 10, y: 10, w: 100, h: 60, title: 'Notepad' }, { x: 800, y: 20, w: 50, h: 50, title: 'Far window' }];
+    flowShots = { full: raw }; cleanShot = raw; showBar(); await wait(1500);
+    ipcMain.emit('bar-act', {}, 'window'); await wait(2500);
+    check(winPickWin && !winPickWin.isDestroyed() && winPickWin.isVisible(), 'window picker overlay is open, bar stays'); check(bar && !bar.isDestroyed(), 'bar still there in window mode');
+    if (process.env.KB_SHOT && winPickWin) fs.writeFileSync(process.env.KB_SHOT + '.pick.png', (await winPickWin.webContents.capturePage()).toPNG());
+    ipcMain.emit('winpick', {}, 1); await wait(4500); // click "Chrome"
+    const meta = job && job.raw ? await sharp(job.raw).metadata() : {};
+    check(meta.width === 680 && meta.height === 230, 'clicking Chrome captured Chrome plus the whole Terminal in front of it that sticks out (680x230), got ' + meta.width + 'x' + meta.height);
+    check(!winPickWin && !bar, 'picker and bar closed after the pick');
+    // the chosen mode is remembered: Window was picked above, so the next capture starts in Window mode
+    check(cfgGet().mode === 'window', 'Window mode was saved as the remembered mode');
+    job = null; await startSelect(); await wait(2500);
+    check(winPickWin && !winPickWin.isDestroyed() && barMode === 'window', 'next capture starts in Window mode (picker open, bar shows Window)');
+    ipcMain.emit('bar-act', {}, 'rect'); await wait(1500);
+    check(cfgGet().mode === 'rect' && !winPickWin, 'switching back to Rectangle is remembered too (picker closed)');
+    ipcMain.emit('bar-act', {}, 'cancel'); await wait(800); check(!bar, 'cancel closes the bar');
+    job = null; testWins = null; flowShots = { full: raw }; showBar(); await wait(1500);
+    ipcMain.emit('bar-act', {}, 'full'); await wait(4000); check(job && job.raw && job.raw.length === raw.length, 'Full screen button: whole screen went into the scan');
+    console.log(bad ? 'BARTEST FAILED' : 'BARTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
+  }
+  const st = process.argv.indexOf('--selecttest'); // selector test: fake the library's OK and SAVE events with a real image, check nothing raw leaks
+  if (st > 0) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-sel-')); app.setPath('pictures', tmp);
+    const raw = fs.readFileSync(process.argv[st + 1]); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    let bad = 0; const check = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) bad++; };
+    const sel = getSelector(); check(!!sel, 'selector created');
+    const sharp = require('sharp'); const m = await sharp(raw).metadata();
+    const clean = await scan(raw); check(clean.regions.length > 0, 'clean scan finds secrets: ' + clean.regions.length);
+    // "drawing": paint an opaque box over the first secret, like a person scribbling on it before pressing OK
+    const g = clean.regions[0]; const box = await sharp({ create: { width: Math.max(2, Math.round(g.x1 - g.x0)), height: Math.max(2, Math.round(g.y1 - g.y0)), channels: 3, background: '#ffffff' } }).png().toBuffer();
+    const drawn = await sharp(raw).composite([{ input: box, left: Math.round(g.x0), top: Math.round(g.y0) }]).png().toBuffer();
+    const drawnScan = await scan(drawn); console.log('regions on DRAWN image alone:', drawnScan.regions.length, '(clean:', clean.regions.length + ')');
+    cleanShot = raw; const data = { display: { width: m.width, height: m.height }, bounds: { x: 0, y: 0, width: m.width, height: m.height } };
+    const ab = drawn.buffer.slice(drawn.byteOffset, drawn.byteOffset + drawn.byteLength);
+    const fakeSave = fs.readdirSync(tmp).length;
+    sel.emit('ok', { preventDefault() {} }, new Uint8Array(drawn), data); // the patched preload sends a Uint8Array, not a Buffer
+    await wait(500); while (!job || !job.ready) await wait(200);
+    check(job.regions.length === clean.regions.length, 'regions come from the CLEAN image (' + job.regions.length + ')');
+    check(Buffer.from(job.raw).length > 1000 && !Buffer.from(job.raw).equals(raw), 'base image is the drawn one');
+    const items = await clipboard.read(); const blob = items.length ? await items[0].getType('image/png').catch(() => null) : null;
+    const clipBuf = blob ? Buffer.from(await blob.arrayBuffer()) : null;
+    check(!!clipBuf && clipBuf.length > 1000, 'clipboard has an image'); check(!clipBuf.equals(drawn) && !clipBuf.equals(raw), 'clipboard image is neither the raw nor the drawn selection');
+    // the same through the real IPC channel the library listens to (library must not write a raw file / raw clipboard)
+    cleanShot = raw; ipcMain.emit('SCREENSHOTS:save', {}, ab, data); await wait(1500); while (!job || !job.ready) await wait(200);
+    check(fs.readdirSync(tmp).length === fakeSave, 'Save button wrote no raw file to disk');
+    console.log(bad ? 'SELECTTEST FAILED' : 'SELECTTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
   }
   if (i > 0) {
     const t = Date.now();
@@ -148,11 +447,12 @@ app.whenReady().then(async () => {
     console.log(`SELFTEST ok regions=${r.regions.length} ms=${Date.now() - t} electron=${process.versions.electron}`);
     await ocr.close(); app.quit(); return;
   }
-  const ok = globalShortcut.register('PrintScreen', safe);
-  globalShortcut.register('CommandOrControl+Shift+K', safe); // backup if Windows keeps PrintScreen for Snipping Tool
-  tray = new Tray(nativeImage.createEmpty());
+  const ok = globalShortcut.register('PrintScreen', startFlow);
+  globalShortcut.register('CommandOrControl+Shift+K', startFlow); // backup if Windows keeps PrintScreen for Snipping Tool
+  globalShortcut.register('CommandOrControl+Shift+F', safe); // old behaviour: whole screen at once, no selection
+  tray = new Tray(nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'icon-32.png')));
   tray.setToolTip('keyblur');
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Capture now (PrintScreen / Ctrl+Shift+K)', click: safe }, { label: 'Quit', click: () => app.quit() }]));
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Capture now (PrintScreen / Ctrl+Shift+K)', click: startFlow }, { label: 'Quit', click: () => app.quit() }]));
   console.log('keyblur ready. PrintScreen registered:', ok);
 });
 app.on('window-all-closed', (e) => e.preventDefault()); // live in the tray

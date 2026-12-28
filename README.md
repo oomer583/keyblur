@@ -2,15 +2,17 @@
 
 Take a screenshot, and keyblur hides the secrets in it (API keys, tokens, passwords, database URLs) **before** the image reaches your clipboard or your disk. Everything runs on your computer. Nothing is uploaded: the app blocks every web request, and an Electron net-log of a full run (`--log-net-log`) shows zero network requests.
 
-**Status: v0.1, the redaction engine works on Windows. It is not a finished product** (see [Known limits](#-known-limits)).
-
-> **Newer work is on the [`tools` branch](https://github.com/oomer583/keyblur/tree/tools)** (area selection, Window mode, editing tools, detector fixes). This `main` branch is still v0.1 until `tools` is merged.
+**Status: v0.2, the redaction engine and the capture tools work on Windows. It is not a finished product** (see [Known limits](#-known-limits)).
 
 ## ✨ What it does
-1. Press **PrintScreen** (backup: **Ctrl+Shift+K**).
-2. keyblur captures the screen itself. The raw screenshot is never written to disk or to the clipboard. While it scans, the clipboard holds only a short placeholder text.
-3. Local OCR reads the screen, rules find the secrets, and a preview opens with every hidden region marked.
-4. **Ctrl+V** pastes the fully redacted image (with a small "Captured by Keyblur" mark). **Save** asks for a project name (Enter = use it, Esc = skip naming) and writes `2026-12-27 14-58 project topic.png` to `Pictures/keyblur`. Only the project name is remembered, never the image.
+1. Press **Ctrl+Shift+K** (or **PrintScreen**, if Windows does not keep it for the Snipping Tool), or click **New** in the preview. A small capture bar appears at the top of the screen, like the Snipping Tool's:
+   - **Rectangle** (default): drag over the area you want, press the ✓.
+   - **Window**: hover a window, it lights up, click it. You get that window **as it looks on screen**, so a window in front of it stays visible.
+   - **Full screen**, and **✕** to cancel (also Esc).
+2. keyblur captures the screen itself, *before* the bar or the selector appear. The raw screenshot is never written to disk or to the clipboard. While it scans, the clipboard holds only a short placeholder text.
+3. Local OCR reads the **clean** capture (never your drawings), rules find the secrets, and a preview opens with every hidden region marked.
+4. In the preview you can draw with the **pen**, **highlighter** and **eraser**, **crop**, and **undo / redo**. Drawings sit in their own layer above the blur: the eraser only removes strokes and can never uncover a hidden region. The "Captured by Keyblur" mark is added last and cannot be drawn over or cropped away.
+5. **Ctrl+V** pastes the fully redacted image. **Save** asks for a project name (Enter = use it, Esc = skip naming) and writes `2026-12-27 14-58 project topic.png` to `Pictures/keyblur/<project>/` (one folder per project, can be switched off in the "…" menu). Only the project name is remembered, never the image. A delay of 3, 5 or 10 seconds can be set next to **New**.
 
 Hover a region and an eye icon appears: click it to show or hide that one region. The clipboard always stays fully hidden, a saved file shows the regions as you left them.
 
@@ -35,14 +37,20 @@ Provider keys (GitHub, OpenAI, Anthropic, AWS, Google, Slack, Stripe), JWTs, bea
 It handles dark and light themes, coloured chat bubbles, selected rows, secrets that wrap onto a second line, and small text.
 
 ## 📊 How well does it work?
-- Synthetic benchmark (`node app/test/parity.js <folder>`): 82 of 82 secrets covered, 4 of 50 decoys hidden by mistake, about 1.1 s per image on a 2-core sandbox.
+- Synthetic benchmark (`node app/test/parity.js <folder>`): 82 of 82 secrets covered, 4 of 50 decoys hidden by mistake, about 1.1 s per image on a 2-core sandbox. These numbers were measured before the detector fixes listed below and have not been re-measured.
 - Leak test (`app/test/redact_test.js`) on real screenshots from one Windows 11 PC (Chrome, WhatsApp Web light and dark at two zoom levels, Telegram, VS Code, Notepad, PowerShell, Discord, plus 125% and 150% scaled copies): no readable piece of any fake secret is left, nothing outside the blocks changes, and the blocks do not depend on the secret.
+
+**Fixes found on real screens:** two ordinary words that OCR glued together (`Loglar1yapistirirken`) were hidden as a "key", and a secret in a URL path on a private host (`https://box.ngrok-free.app/mcp/<uuid>`) was missed. Both are fixed and have regression tests (`glued_words_test.js`, `url_test.js`).
 
 **Be careful with these numbers:** the detector was tuned on the same images that score it, and every new kind of screen has found new misses so far. Treat the results as "works on the screens we tried", not as a guarantee.
 
 ## ⚠️ Known limits
-- Tested only on Windows 11, one PC, screens captured at 1920×1080. macOS and Linux are untested.
-- Full-screen capture only. No region or window selection yet.
+- Tested only on Windows 11, one PC, screens captured at 1920×1080 (125% display scaling). macOS and Linux are untested.
+- Window mode was tested with simulated windows. Its window order and edge size on a real Windows 11 desktop are still being verified. A browser **tab** cannot be captured on its own, only the whole browser window (use Rectangle for a tab).
+- No free-form capture and no video, only Rectangle, Window and Full screen.
+- Invite links (for example a Discord server invite) are not treated as secrets and stay visible. Hide them by hand if they matter.
+- The Windows notification after a capture does not appear on every PC (the preview still opens and the taskbar icon flashes).
+- No installer yet, and the app is not code-signed.
 - Plain-letter secrets with no digit or symbol are not detected as such (a password like `correcthorse`).
 - A label next to a secret can still lose its last letter on some screens.
 - The agent filter's reading-quality gate is a heuristic. A blurry image that OCR still reads with confidence passes it.
@@ -78,8 +86,12 @@ FAKES=<file> node app/test/redact_test.js a.png b.png  # leak, independence and 
 npx electron . --no-sandbox --selftest in.png out.png  # inside app/: Electron end-to-end check
 node app/test/names_test.js                            # file naming rules
 node app/test/url_test.js                              # plain repo/page URLs stay visible, URLs with secrets are hidden
+node app/test/glued_words_test.js                      # plain words glued by OCR are not mistaken for a key
 node app/test/mcp_test.js good.png blurred.png fakes.txt  # MCP server end to end (reading-quality gate, rejected paths)
 npx electron . --no-sandbox --uitest in.png            # inside app/: drives the naming popup with real key events (needs a display, e.g. xvfb-run)
+npx electron . --no-sandbox --selecttest in.png        # area selection: nothing raw reaches the clipboard or disk
+npx electron . --no-sandbox --edittest in.png          # pen / eraser / undo / crop, blur never uncovered, watermark survives
+npx electron . --no-sandbox --bartest in.png           # capture bar, window picker, full screen, cancel
 ```
 `KEYBLUR_RAW_DIR=<folder>` saves the raw capture for testing. **Test mode only, use fake secrets.** `KEYBLUR_NO_WATERMARK=1` turns the mark off.
 
@@ -87,12 +99,13 @@ npx electron . --no-sandbox --uitest in.png            # inside app/: drives the
 Built with AI assistance (Claude, by Anthropic) for the 12 Days of AI hackathon.
 - **Author (oomer583):** the idea, the requirements, every design decision (local-only, own capture, clipboard always hidden, labels stay visible, non-reversible blur, the "engine is done" test criteria), and all testing on a real PC: he collected the real screenshots, ran every build and reported every miss.
 - **Claude wrote** most of the code in `app/`, `bench/` and `testdata/`, working from the author's requirements and test results.
+- **Open-source code reused (disclosed):** the area-selection overlay comes from the MIT-licensed [electron-screenshots](https://github.com/nashaofu/screenshots) (and `react-screenshots`), window positions come from the Apache-2.0 `node-screenshots`. keyblur never uses their clipboard or save defaults: every selection goes through keyblur's own scan first. See [THIRD_PARTY.md](THIRD_PARTY.md).
 - All test secrets are fake. The fake keys in `app/test/redact_test.js` are random fixtures, not real keys.
 
 Everything in this repository was created on or after 26 December 2026. Nothing was copied from an earlier project. Not related to [omsenjalia/keyblur](https://github.com/omsenjalia/keyblur) (a video blur tool).
 
 ## 🧩 Built with
-[Electron](https://www.electronjs.org/), [Tesseract.js](https://github.com/naptha/tesseract.js) (Apache-2.0) with the English language data, [sharp](https://sharp.pixelplumbing.com/). The `bench/` baseline uses Python, Tesseract, OpenCV, NumPy and Pillow.
+[Electron](https://www.electronjs.org/), [electron-screenshots](https://github.com/nashaofu/screenshots) (MIT, area selection), [node-screenshots](https://github.com/nashaofu/node-screenshots) (Apache-2.0, window list), [Tesseract.js](https://github.com/naptha/tesseract.js) (Apache-2.0) with the English language data, [sharp](https://sharp.pixelplumbing.com/). The `bench/` baseline uses Python, Tesseract, OpenCV, NumPy and Pillow.
 
 ## 📄 License
 To be decided by the author.

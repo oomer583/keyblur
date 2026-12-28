@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+ html,body{margin:0;height:100%;overflow:hidden;background:rgba(0,0,0,.30);cursor:default;user-select:none;font:13px "Segoe UI",system-ui,sans-serif}
+ #h{position:fixed;display:none;box-sizing:border-box;border:2px solid #e9674a;background:rgba(233,103,74,.10);box-shadow:0 0 0 9999px rgba(0,0,0,.0);pointer-events:none}
+ #t{position:fixed;display:none;padding:3px 9px;border-radius:5px;background:#161616;color:#eee;pointer-events:none;max-width:60vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #hint{position:fixed;left:50%;bottom:34px;transform:translateX(-50%);padding:7px 16px;border-radius:8px;background:#161616cc;color:#eee;pointer-events:none}
+</style>
+<div id="h"></div><div id="t"></div><div id="hint">Click a window to capture it (Esc = cancel)</div>
+<script>
+let wins=[], cur=-1; const h=document.getElementById('h'), t=document.getElementById('t');
+window.wp.onWins((l)=>{ wins=l; });
+const hit=(x,y)=>wins.findIndex(w=>x>=w.x&&x<w.x+w.w&&y>=w.y&&y<w.y+w.h); // list is front to back: the first window under the cursor is the one you see there
+addEventListener('mousemove',(e)=>{ cur=hit(e.clientX,e.clientY); if(cur<0){h.style.display=t.style.display='none';return;} const w=wins[cur], c=w.c;
+  Object.assign(h.style,{display:'block',left:c.x+'px',top:c.y+'px',width:c.w+'px',height:c.h+'px'}); // the glow shows what a click will capture
+  t.textContent=w.t; Object.assign(t.style,{display:'block',left:Math.max(4,c.x+6)+'px',top:Math.max(4,c.y+6)+'px'}); });
+addEventListener('mousedown',(e)=>{ if(e.button!==0) return; const i=hit(e.clientX,e.clientY); if(i>=0) window.wp.pick(i); });
+addEventListener('keydown',(e)=>{ if(e.key==='Escape') window.wp.cancel(); });
+addEventListener('contextmenu',(e)=>{ e.preventDefault(); window.wp.cancel(); });
+</script>

@@ -74,7 +74,7 @@ function looksLikeGitSha(tok) {
 // "github.com/oomer583/keyblur" is a repository address, not a secret: inside a URL (no user:pass@), every slash-separated
 // piece of 8+ characters is word-like (low entropy). Random tokens in paths (Slack webhooks, signed URLs) have high-entropy pieces and stay hidden.
 const CHAT_URL_RE = /^(?:[A-Za-z][A-Za-z0-9+.\-]*:\/\/)?(?:www\.)?(?:claude\.ai|chatgpt\.com|chat\.openai\.com|gemini\.google\.com|grok\.com|perplexity\.ai|copilot\.microsoft\.com|chat\.deepseek\.com|chat\.mistral\.ai)\/[^\s?#]*$/i;
-function isPlainUrlPath(line, idx, tok) {
+function isPlainUrlPath(line, idx, tok, hostRulesOnly) {
   if (!tok.includes('/')) return false;
   // conversation address in an AI chat app, even when OCR split it from its host or garbled the host: ".../chat/<uuid>", ".../c/<uuid>", ".../app/<hex id>"
   const cp = /(?:^|\/)(?:chat|c|app|project|g|thread)\/([^\/\s]+)$/.exec(tok);
@@ -88,6 +88,7 @@ function isPlainUrlPath(line, idx, tok) {
   // owner and repository names on code hosts are public names, not secrets, however random they look (secrets there are keys like ghp_..., caught by their own rules).
   // gist.github.com is NOT included: a "secret gist" is protected only by its address.
   if (/^(?:[A-Za-z][A-Za-z0-9+.\-]*:\/\/)?(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|huggingface\.co)\/[^\s?#]*$/i.test(run)) return true;
+  if (hostRulesOnly) return false;
   return tok.split(/[\/\-._]/).every((seg) => seg.length < 8 || shannon(seg) < 3.1 || /^[A-Za-z]+$/.test(seg));
 }
 
@@ -97,11 +98,25 @@ function entropyCandidates(line) {
     let tok = m[0], off = 0;
     const lab = /^[A-Za-z_][A-Za-z0-9_]*[=:]+/.exec(tok); // keep "NAME=" visible, cover only the value
     if (lab && tok.length - lab[0].length >= 20) { off = lab[0].length; tok = tok.slice(off); }
+    // an address on a private host can carry its secret as a UUID / long hex path piece ("https://my-box.ngrok-free.app/mcp/<uuid>"): hide that piece.
+    // Chat-app conversation links and code-host repo names are recognised by isPlainUrlPath and stay visible.
+    if (tok.includes('/') && /:\/\/|[\w-]+\.[a-z]{2,}\//i.test(line) && !isPlainUrlPath(line, m.index + off, tok, true)) {
+      let pos = 0, found = false;
+      for (const seg of tok.split('/')) {
+        if (UUID_RE.test(seg) || /^[0-9a-fA-F]{32,}$/.test(seg)) { out.push(['entropy', m.index + off + pos, m.index + off + pos + seg.length]); found = true; }
+        pos += seg.length + 1;
+      }
+      if (found) continue;
+    }
     if (UUID_RE.test(tok) || UUIDISH_RE.test(tok) || HEX40_RE.test(tok) || looksLikeGitSha(tok)) continue;
     if (hasImageHead(tok) || tok.startsWith('sha512-') || tok.startsWith('sha256-') || tok.startsWith('sha1-')) continue;
     if (/^[a-z_\-]+$/.test(tok)) continue;
     if (!(/[A-Za-z]/.test(tok) && /\d/.test(tok))) continue;
     if (shannon(tok) < 3.6) continue;
+    // Two ordinary words glued by OCR ("Loglar1yapistirirken": the "ı" read as "1", the space too small to see) look like a token.
+    // A random key has many digits or many capitals; one digit and at most one capital is prose, not a key.
+    { const digits = (tok.match(/\d/g) || []).length, caps = (tok.match(/[A-Z]/g) || []).length;
+      if (digits <= 1 && caps <= 1 && !/[+\/=]/.test(tok)) continue; }
     if (isPlainUrlPath(line, m.index, tok)) continue;
     out.push(['entropy', m.index + off, m.index + off + tok.length]);
   }
