@@ -115,7 +115,8 @@ const startSelect = async () => {
   console.log('keyblur: opening selector');
   flowShots = { full: null };
   try { cleanShot = await captureScreen(); flowShots.full = cleanShot; } catch (_e) { cleanShot = null; } // taken before the overlay is shown
-  return getSelector().startCapture().then(() => showBar()).catch((e) => { console.error('keyblur: selector failed, using full screen:', e); cleanShot = null; hideBar(); safe(); });
+  if (cfgGet().mode === 'window') { showBar('window'); return startWinPick(); } // the mode chosen last time stays until you change it
+  return getSelector().startCapture().then(() => showBar('rect')).catch((e) => { console.error('keyblur: selector failed, using full screen:', e); cleanShot = null; hideBar(); safe(); });
 };
 
 const safe = () => onHotkey().catch((e) => { console.error("keyblur HATA:", e); try { clipboard.writeText(""); } catch {} });
@@ -185,10 +186,11 @@ ipcMain.handle('edit', async (_e, d) => { // d = { ann: dataURL|null (drawing la
 ipcMain.handle('wm', async (_e, d) => { const w = Math.round(d && d.w), h = Math.round(d && d.h); if (!(w > 0 && h > 0)) return null; const p = await pillFor(w, h); return p ? { url: 'data:image/png;base64,' + p.png.toString('base64'), w: p.w, h: p.h } : null; });
 ipcMain.handle('copy', async () => { if (!job || !job.ready) return false; await toClipboard(); return true; });
 // capture mode (rectangle / full screen) and delay are remembered like in the Snipping Tool; the hotkeys follow them
-const cfgGet = () => { const st = readSettings(); return { mode: ['full', 'window'].includes(st.mode) ? st.mode : 'rect', delay: [0, 3, 5, 10].includes(st.delay) ? st.delay : 0, projectFolders: st.projectFolders !== false }; };
+const saveMode = (m) => { const st = readSettings(); st.mode = m === 'window' ? 'window' : 'rect'; try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e) { /* not critical */ } };
+const cfgGet = () => { const st = readSettings(); return { mode: st.mode === 'window' ? 'window' : 'rect', delay: [0, 3, 5, 10].includes(st.delay) ? st.delay : 0, projectFolders: st.projectFolders !== false }; };
 ipcMain.handle('cfg-get', () => cfgGet());
 ipcMain.on('open-folder', () => { shell.openPath(outDir()); });
-ipcMain.handle('cfg-set', (_e, c) => { const st = readSettings(); st.mode = c && ['full', 'window'].includes(c.mode) ? c.mode : 'rect'; st.delay = c && [0, 3, 5, 10].includes(c.delay) ? c.delay : 0; st.projectFolders = !(c && c.projectFolders === false); try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e2) { /* not critical */ } return cfgGet(); });
+ipcMain.handle('cfg-set', (_e, c) => { const st = readSettings(); st.delay = c && [0, 3, 5, 10].includes(c.delay) ? c.delay : 0; st.projectFolders = !(c && c.projectFolders === false); try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e2) { /* not critical */ } return cfgGet(); });
 
 // Capture bar (like the Snipping Tool's): after New / the hotkey a small bar sits at the top with Rectangle / Window / Full screen / Cancel.
 // Everything is captured BEFORE the bar and the overlay appear (clean full screen + the window that was in front), so they never show up in the picture.
@@ -245,20 +247,21 @@ ipcMain.on('winpick', async (_e, i) => {
   setTimeout(() => onHotkey(png).catch((e2) => console.error('keyblur HATA:', e2)), 120);
 });
 ipcMain.on('winpick-cancel', () => { closeWinPick(); hideBar(); flowShots = null; cleanShot = null; });
-function showBar() {
+function showBar(mode) {
   const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const W = 190, H = 62;
   if (bar && !bar.isDestroyed()) bar.close();
-  barMode = 'rect';
+  barMode = mode === 'window' ? 'window' : 'rect';
   bar = new BrowserWindow({ width: W, height: H, x: Math.round(d.bounds.x + (d.bounds.width - W) / 2), y: d.bounds.y + 20, frame: false, transparent: true, resizable: false, movable: false, skipTaskbar: true, focusable: false, alwaysOnTop: true, hasShadow: false, show: false, webPreferences: { preload: path.join(__dirname, 'ui', 'bar-preload.js'), contextIsolation: true, sandbox: true } });
   bar.setAlwaysOnTop(true, 'screen-saver', 1);
   bar.loadFile(path.join(__dirname, 'ui', 'bar.html'));
+  bar.webContents.once('did-finish-load', () => { if (bar && !bar.isDestroyed()) bar.webContents.send('mode', barMode); });
   bar.once('ready-to-show', () => { if (bar && !bar.isDestroyed()) { bar.showInactive(); bar.setAlwaysOnTop(true, 'screen-saver', 1); } });
   bar.on('closed', () => { bar = null; });
 }
 ipcMain.on('bar-resize', (_e, extra) => { if (bar && !bar.isDestroyed()) { const b = bar.getBounds(); bar.setBounds({ x: b.x, y: b.y, width: Math.max(b.width, 230), height: 62 + (Number(extra) || 0) }); } });
 const hideBar = () => { if (bar && !bar.isDestroyed()) bar.close(); };
-const setBarMode = (m) => { barMode = m; if (bar && !bar.isDestroyed()) bar.webContents.send('mode', m); };
+const setBarMode = (m) => { barMode = m; saveMode(m); if (bar && !bar.isDestroyed()) bar.webContents.send('mode', m); };
 ipcMain.on('bar-act', async (_e, act) => {
   if (act === 'rect') { // back to the rectangle overlay (e.g. after Window)
     if (barMode === 'rect' || !flowShots) return;
@@ -399,6 +402,13 @@ app.whenReady().then(async () => {
     const meta = job && job.raw ? await sharp(job.raw).metadata() : {};
     check(meta.width === 680 && meta.height === 230, 'clicking Chrome captured Chrome plus the whole Terminal in front of it that sticks out (680x230), got ' + meta.width + 'x' + meta.height);
     check(!winPickWin && !bar, 'picker and bar closed after the pick');
+    // the chosen mode is remembered: Window was picked above, so the next capture starts in Window mode
+    check(cfgGet().mode === 'window', 'Window mode was saved as the remembered mode');
+    job = null; await startSelect(); await wait(2500);
+    check(winPickWin && !winPickWin.isDestroyed() && barMode === 'window', 'next capture starts in Window mode (picker open, bar shows Window)');
+    ipcMain.emit('bar-act', {}, 'rect'); await wait(1500);
+    check(cfgGet().mode === 'rect' && !winPickWin, 'switching back to Rectangle is remembered too (picker closed)');
+    ipcMain.emit('bar-act', {}, 'cancel'); await wait(800); check(!bar, 'cancel closes the bar');
     job = null; testWins = null; flowShots = { full: raw }; showBar(); await wait(1500);
     ipcMain.emit('bar-act', {}, 'full'); await wait(4000); check(job && job.raw && job.raw.length === raw.length, 'Full screen button: whole screen went into the scan');
     console.log(bad ? 'BARTEST FAILED' : 'BARTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
