@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><title>keyblur settings</title><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+ html,body{margin:0;height:100%;background:#232323;color:#eee;font:14px "Segoe UI",system-ui,sans-serif;user-select:none}
+ body{display:flex;flex-direction:column}
+ h1{font-size:18px;font-weight:600;margin:0;padding:18px 22px 6px}
+ #list{flex:1;overflow:auto;padding:4px 14px 14px}
+ .row{display:flex;align-items:center;gap:14px;padding:14px 8px;border-bottom:1px solid #333}
+ .row .tx{flex:1;min-width:0}
+ .row .t{font-size:14px}
+ .row .d{font-size:12px;color:#a8a8a8;margin-top:3px;line-height:1.35}
+ .sw{position:relative;flex:none;width:44px;height:24px;border-radius:12px;background:#555;border:0;padding:0;cursor:pointer;transition:background .15s}
+ .sw::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}
+ .sw.on{background:#e9674a}.sw.on::after{left:23px}
+ .sw:focus-visible,.btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+ .path{display:block;margin-top:8px;padding:7px 9px;background:#1a1a1a;border:1px solid #3a3a3a;border-radius:6px;font:12px Consolas,monospace;color:#ccc;word-break:break-all;user-select:text}
+ .btns{display:flex;gap:8px;margin-top:8px}
+ .btn{height:32px;padding:0 14px;border-radius:6px;border:1px solid #555;background:#2e2e2e;color:#eee;font:inherit;cursor:pointer}
+ .btn:hover{background:#3b3b3b}
+ #foot{padding:10px 22px 14px;font-size:12px;color:#8a8a8a;border-top:1px solid #333}
+</style>
+<h1>Settings</h1>
+<div id="list">
+ <div class="row"><div class="tx"><div class="t">One folder per project</div><div class="d">A screenshot you name goes into a folder with the project's name, inside the save folder.</div></div><button class="sw" id="s-folders" role="switch" aria-label="One folder per project"></button></div>
+ <div class="row"><div class="tx"><div class="t">Auto-save every capture</div><div class="d">Saves the redacted copy right after each capture. Off by default. The original picture is never saved.</div></div><button class="sw" id="s-auto" role="switch" aria-label="Auto-save every capture"></button></div>
+ <div class="row" style="display:block"><div class="t">Save folder</div><div class="d">keyblur's own folder. Project folders are created inside it, not instead of it.</div><span class="path" id="dir"></span><div class="btns"><button class="btn" id="b-pick">Change…</button><button class="btn" id="b-open">Open folder</button></div></div>
+</div>
+<div id="foot">Changes apply at once.</div>
+<script>
+ const $=(i)=>document.getElementById(i); let cfg={};
+ function show(){ $('s-folders').classList.toggle('on',!!cfg.projectFolders); $('s-folders').setAttribute('aria-checked',!!cfg.projectFolders); $('s-auto').classList.toggle('on',!!cfg.autoSave); $('s-auto').setAttribute('aria-checked',!!cfg.autoSave); $('dir').textContent=cfg.saveDir||''; }
+ $('s-folders').onclick=async()=>{ cfg=await ks.set({projectFolders:!cfg.projectFolders}); show(); };
+ $('s-auto').onclick=async()=>{ cfg=await ks.set({autoSave:!cfg.autoSave}); show(); };
+ $('b-pick').onclick=async()=>{ cfg=await ks.pick(); show(); };
+ $('b-open').onclick=()=>ks.open();
+ ks.get().then((c)=>{ cfg=c; show(); });
+</script>

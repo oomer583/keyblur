@@ -244,11 +244,24 @@ ipcMain.handle('cfg-set', (_e, c) => { const st = readSettings(); c = c || {};
   if ('delay' in c) st.delay = [0, 3, 5, 10].includes(c.delay) ? c.delay : 0;
   if ('projectFolders' in c) st.projectFolders = c.projectFolders !== false;
   if ('autoSave' in c) st.autoSave = c.autoSave === true; // default OFF; what it saves is always the fully redacted picture
-  writeSettings(st); return cfgGet(); });
-ipcMain.handle('pick-folder', async () => { // the person chooses keyblur's own folder (not a project subfolder)
-  const r = await dialog.showOpenDialog(preview && !preview.isDestroyed() ? preview : undefined, { title: 'Choose the keyblur save folder', defaultPath: saveDirPath(), properties: ['openDirectory', 'createDirectory'] });
-  if (!r.canceled && r.filePaths[0] && path.isAbsolute(r.filePaths[0])) { const st = readSettings(); st.saveDir = r.filePaths[0]; writeSettings(st); }
+  writeSettings(st); tellPreviewCfg(); return cfgGet(); });
+ipcMain.handle('pick-folder', async (e) => { // the person chooses keyblur's own folder (not a project subfolder)
+  const parent = BrowserWindow.fromWebContents(e.sender) || (preview && !preview.isDestroyed() ? preview : undefined); const r = await dialog.showOpenDialog(parent, { title: 'Choose the keyblur save folder', defaultPath: saveDirPath(), properties: ['openDirectory', 'createDirectory'] });
+  if (!r.canceled && r.filePaths[0] && path.isAbsolute(r.filePaths[0])) { const st = readSettings(); st.saveDir = r.filePaths[0]; writeSettings(st); tellPreviewCfg(); }
   return cfgGet(); });
+const tellPreviewCfg = () => { if (preview && !preview.isDestroyed()) preview.webContents.send('cfg', cfgGet()); };
+let settingsWin = null;
+function openSettings() { // one separate, tall window; every switch is on/off and applies at once
+  if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.show(); settingsWin.focus(); return settingsWin; }
+  settingsWin = new BrowserWindow({ width: 460, height: 560, minWidth: 400, minHeight: 420, title: 'keyblur settings', icon: path.join(__dirname, '..', 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon-256.png'), autoHideMenuBar: true, backgroundColor: '#232323', show: false, webPreferences: { preload: path.join(__dirname, 'ui', 'settings-preload.js'), contextIsolation: true, sandbox: true } });
+  settingsWin.setMenuBarVisibility(false);
+  settingsWin.webContents.on('will-navigate', (e) => e.preventDefault()); settingsWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  settingsWin.loadFile(path.join(__dirname, 'ui', 'settings.html'));
+  settingsWin.once('ready-to-show', () => { if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.show(); settingsWin.focus(); } });
+  settingsWin.on('closed', () => { settingsWin = null; });
+  return settingsWin;
+}
+ipcMain.on('open-settings', () => openSettings());
 
 // Capture bar (like the Snipping Tool's): after New / the hotkey a small bar sits at the top with Rectangle / Window / Full screen / Cancel.
 // Everything is captured BEFORE the bar and the overlay appear (clean full screen + the window that was in front), so they never show up in the picture.
@@ -397,6 +410,20 @@ app.whenReady().then(async () => {
     const st2 = readSettings(); st2.saveDir = 'relative/path'; writeSettings(st2);
     check(cfgGet().saveDir === path.join(tmp, 'keyblur'), 'a relative path is ignored (falls back to the default folder)');
     await ev("kb.setSettings({autoSave:false})"); await cap(); check(pngs(path.join(tmp, 'keyblur')).length === 1, 'switched off again: nothing new is saved');
+    { // the separate settings window: switches (on/off), applied at once
+      const win = openSettings(); await new Promise((r) => win.webContents.once('did-finish-load', r)); await wait(400);
+      const sw = (js) => win.webContents.executeJavaScript(js);
+      check(win.getSize()[1] >= win.getSize()[0], 'the settings window is a tall window');
+      check(await sw("document.getElementById('s-auto').classList.contains('on')") === false, 'the auto-save switch shows OFF');
+      check(await sw("document.getElementById('s-folders').classList.contains('on')") === true, 'the project-folders switch shows ON');
+      check(await sw("document.getElementById('dir').textContent") === cfgGet().saveDir, 'the save folder path is shown');
+      await sw("document.getElementById('s-auto').click()"); await wait(400);
+      check(cfgGet().autoSave === true && await sw("document.getElementById('s-auto').classList.contains('on')") === true, 'clicking the auto-save switch turns it ON');
+      await sw("document.getElementById('s-folders').click()"); await wait(400);
+      check(cfgGet().projectFolders === false, 'clicking the project-folders switch turns it OFF');
+      check(await ev("typeof kb.openSettings") === 'function' && (await ev("document.querySelectorAll('#m-more button').length")) === 2, 'the preview menu now only has Settings and Open folder');
+      win.close();
+    }
     console.log(bad ? 'SETTINGSTEST FAILED' : 'SETTINGSTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
   }
   const bx = process.argv.indexOf('--blurtest'); // manual box test: draw a box in the real editor with real pointer events, check the pixels
@@ -585,7 +612,7 @@ app.whenReady().then(async () => {
   globalShortcut.register('CommandOrControl+Shift+F', safe); // old behaviour: whole screen at once, no selection
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'icon-32.png')));
   tray.setToolTip('keyblur');
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Capture now (Ctrl+Shift+K)', click: startFlow }, { label: 'Quit', click: () => app.quit() }]));
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Capture now (Ctrl+Shift+K)', click: startFlow }, { label: 'Settings…', click: openSettings }, { label: 'Quit', click: () => app.quit() }]));
   console.log('keyblur ready. Ctrl+Shift+K registered:', ok);
 });
 app.on('window-all-closed', (e) => e.preventDefault()); // live in the tray

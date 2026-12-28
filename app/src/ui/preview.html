@@ -108,7 +108,7 @@
  </div>
  <div class="menu" id="m-mode" style="left:56px"><button data-mode="rect"><span class="tick"></span><svg class="ic"><use href="#i-rect"/></svg>Rectangle</button><button data-mode="window"><span class="tick"></span><svg class="ic"><use href="#i-win"/></svg>Window</button><button data-mode="full"><span class="tick"></span><svg class="ic"><use href="#i-full"/></svg>Full screen</button></div>
  <div class="menu" id="m-delay" style="left:108px"><button data-d="0"><span class="tick"></span>No delay</button><button data-d="3"><span class="tick"></span>3 seconds</button><button data-d="5"><span class="tick"></span>5 seconds</button><button data-d="10"><span class="tick"></span>10 seconds</button></div>
- <div class="menu" id="m-more" style="right:12px;left:auto;min-width:260px"><button data-more="folders"><span class="tick"></span>One folder per project</button><button data-more="auto"><span class="tick"></span>Auto-save every capture (redacted copy)</button><button data-more="pick"><span class="tick"></span><span id="dirtxt">Save folder…</span></button><button data-more="open"><span class="tick"></span>Open the save folder</button></div>
+ <div class="menu" id="m-more" style="right:12px;left:auto;min-width:200px"><button data-more="settings"><span class="tick"></span>Settings…</button><button data-more="open"><span class="tick"></span>Open the save folder</button></div>
  <div class="menu" id="fly"><div class="row" id="sws"></div><label>Size</label><input type="range" id="size" min="2" max="24" value="6"><div id="prev"><i></i></div></div>
 </div>
 <div id="ask"><div id="card"><h3>Name this screenshot</h3><label>Project</label><input id="proj" list="recent" autocomplete="off" placeholder="e.g. keyblur"><datalist id="recent"></datalist><label>Topic (optional)</label><input id="topic" autocomplete="off" placeholder="e.g. login bug"><div class="row"><span>Enter = save · Esc = skip naming</span><button id="go">Save</button></div></div></div>
@@ -132,7 +132,7 @@ function mkEye(g){ const d=document.createElement('div'); d.className='eye'+(rev
 // ---------- top bar: capture mode + delay menus ----------
 let cfg={mode:'rect',delay:0,projectFolders:true};
 function showCfg(){ $('mode-ic').innerHTML='<use href="#i-'+(cfg.mode==='full'?'full':cfg.mode==='window'?'win':'rect')+'"/>'; $('delay-t').textContent=cfg.delay?cfg.delay+'s':'';
-  document.querySelectorAll('#m-mode button').forEach(b=>b.firstChild.textContent=b.dataset.mode===cfg.mode?'✓':''); document.querySelectorAll('#m-delay button').forEach(b=>b.firstChild.textContent=(+b.dataset.d)===cfg.delay?'✓':''); document.querySelector('#m-more [data-more=folders] .tick').textContent=cfg.projectFolders?'✓':''; document.querySelector('#m-more [data-more=auto] .tick').textContent=cfg.autoSave?'✓':''; $('dirtxt').textContent='Save folder: '+(cfg.saveDir||'')+'  (change…)'; document.querySelector('#m-more [data-more=pick]').title=cfg.saveDir||''; }
+  document.querySelectorAll('#m-mode button').forEach(b=>b.firstChild.textContent=b.dataset.mode===cfg.mode?'✓':''); document.querySelectorAll('#m-delay button').forEach(b=>b.firstChild.textContent=(+b.dataset.d)===cfg.delay?'✓':''); }
 kb.settings().then(s=>{ cfg=s; showCfg(); });
 function menu(id,btn){ const m=$(id), was=m.classList.contains('show'); closeMenus(); if(!was){ m.classList.add('show'); const r=$(btn).getBoundingClientRect(); m.style.left=r.left+'px'; } }
 function closeMenus(){ document.querySelectorAll('.menu').forEach(m=>m.classList.remove('show')); }
@@ -140,7 +140,8 @@ $('b-mode').onclick=(e)=>{ e.stopPropagation(); menu('m-mode','b-mode'); }; $('b
 $('m-mode').onclick=(e)=>{ const b=e.target.closest('button'); if(!b) return; cfg.mode=b.dataset.mode; kb.setSettings(cfg); showCfg(); closeMenus(); };
 $('m-delay').onclick=(e)=>{ const b=e.target.closest('button'); if(!b) return; cfg.delay=+b.dataset.d; kb.setSettings(cfg); showCfg(); closeMenus(); };
 $('b-more').onclick=(e)=>{ e.stopPropagation(); const m=$('m-more'), was=m.classList.contains('show'); closeMenus(); if(!was) m.classList.add('show'); };
-$('m-more').onclick=async (e)=>{ const b=e.target.closest('button'); if(!b) return; if(b.dataset.more==='folders'){ cfg.projectFolders=!cfg.projectFolders; cfg=await kb.setSettings(cfg); showCfg(); } else if(b.dataset.more==='auto'){ cfg.autoSave=!cfg.autoSave; cfg=await kb.setSettings(cfg); showCfg(); } else if(b.dataset.more==='pick'){ closeMenus(); cfg=await kb.pickFolder(); showCfg(); } else { kb.openFolder(); closeMenus(); } };
+$('m-more').onclick=(e)=>{ const b=e.target.closest('button'); if(!b) return; closeMenus(); if(b.dataset.more==='settings') kb.openSettings(); else kb.openFolder(); };
+kb.onCfg((c)=>{ cfg=c; showCfg(); });
 addEventListener('mousedown',(e)=>{ if(!e.target.closest('.menu')&&!e.target.closest('.tl')) closeMenus(); });
 
 // ---------- editor: drawings live in their own transparent layer ABOVE the blur ----------

@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('kb', {
   openFolder: () => ipcRenderer.send('open-folder'),
   settings: () => ipcRenderer.invoke('cfg-get'),
   setSettings: (s) => ipcRenderer.invoke('cfg-set', s),
-  pickFolder: () => ipcRenderer.invoke('pick-folder'),
+  openSettings: () => ipcRenderer.send('open-settings'),
+  onCfg: (f) => ipcRenderer.on('cfg', (_e, c) => f(c)),
   close: () => ipcRenderer.send('close'),
 });
