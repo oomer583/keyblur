@@ -5,7 +5,7 @@ Take a screenshot, and keyblur hides the secrets in it (API keys, tokens, passwo
 **Status: v0.2, the redaction engine and the capture tools work on Windows. It is not a finished product** (see [Known limits](#-known-limits)).
 
 ## ✨ What it does
-1. Press **Ctrl+Shift+K** (or **PrintScreen**, if Windows does not keep it for the Snipping Tool), or click **New** in the preview. A small capture bar appears at the top of the screen, like the Snipping Tool's:
+1. Press **Ctrl+Shift+K**, or click **New** in the preview. A small capture bar appears at the top of the screen, like the Snipping Tool's:
    - **Rectangle** (default): drag over the area you want, press the ✓. The mode you pick (Rectangle, Window or Full screen) is remembered until you change it.
    - **Window**: hover a window, it lights up, click it. You get that window **as it looks on screen**, so a window in front of it stays visible.
    - **Full screen**: the screen dims, click once anywhere to capture it (so nothing is captured the instant you press the shortcut). **✕** or Esc cancels.
@@ -29,7 +29,7 @@ npm install
 npx electron .
 ```
 
-Then press PrintScreen. The tray icon has "Capture now" and "Quit".
+Then press Ctrl+Shift+K. The tray icon has "Capture now" and "Quit".
 
 ## 🔍 What it finds
 Provider keys (GitHub, OpenAI, Anthropic, AWS, Google, Slack, Stripe), JWTs, bearer tokens, private keys, `NAME=value` secrets, "my password is …" and "my secrets are A and B" sentences (also in Turkish), passwords inside database URLs, long random-looking strings, and card numbers. Words around a secret stay readable, for example `my password is` and `GITHUB_TOKEN=`.
@@ -59,7 +59,7 @@ It handles dark and light themes, coloured chat bubbles, selected rows, secrets 
 - **Always look at the preview before you share an image.**
 
 ## 🧰 Extra: command line and MCP server
-The same engine runs without the window. The main flow (PrintScreen) already hides secrets before anything is copied, so this part is for images keyblur did not capture itself: old screenshots, shots from other tools or a phone, or a folder of files to clean up. Both run **locally** on your own computer, there is no server.
+The same engine runs without the window. The main flow (Ctrl+Shift+K) already hides secrets before anything is copied, so this part is for images keyblur did not capture itself: old screenshots, shots from other tools or a phone, or a folder of files to clean up. Both run **locally** on your own computer, there is no server.
 
 **Command line** (inside `app/`):
 ```

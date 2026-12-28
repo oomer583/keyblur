@@ -561,13 +561,13 @@ app.whenReady().then(async () => {
     console.log(`SELFTEST ok regions=${r.regions.length} ms=${Date.now() - t} electron=${process.versions.electron}`);
     await ocr.close(); app.quit(); return;
   }
-  const ok = globalShortcut.register('PrintScreen', startFlow);
-  globalShortcut.register('CommandOrControl+Shift+K', startFlow); // backup if Windows keeps PrintScreen for Snipping Tool
+  const ok = globalShortcut.register('CommandOrControl+Shift+K', startFlow); // the one capture key (PrintScreen is left to Windows, so nobody has to change a Windows setting)
+  if (!ok) new Notification({ title: 'keyblur', body: 'Ctrl+Shift+K is already used by another app, so keyblur cannot start from the keyboard. Use the tray icon (Capture now) instead.' }).show();
   globalShortcut.register('CommandOrControl+Shift+F', safe); // old behaviour: whole screen at once, no selection
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'icon-32.png')));
   tray.setToolTip('keyblur');
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Capture now (PrintScreen / Ctrl+Shift+K)', click: startFlow }, { label: 'Quit', click: () => app.quit() }]));
-  console.log('keyblur ready. PrintScreen registered:', ok);
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Capture now (Ctrl+Shift+K)', click: startFlow }, { label: 'Quit', click: () => app.quit() }]));
+  console.log('keyblur ready. Ctrl+Shift+K registered:', ok);
 });
 app.on('window-all-closed', (e) => e.preventDefault()); // live in the tray
 app.on('will-quit', () => globalShortcut.unregisterAll());
