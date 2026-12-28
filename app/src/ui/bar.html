@@ -1,19 +1,39 @@
 <!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>
- html,body{margin:0;background:transparent;overflow:hidden;user-select:none;font:14px "Segoe UI",system-ui,sans-serif}
- #b{margin:6px;display:flex;align-items:center;gap:4px;padding:6px 8px;background:#161616;border:1.5px solid #3a3a3a;border-radius:12px;box-shadow:0 8px 26px #000b;color:#eee}
- button{display:flex;align-items:center;gap:7px;height:38px;padding:0 13px;background:transparent;border:1.5px solid transparent;border-radius:8px;color:#e8e8e8;font:inherit;cursor:pointer}
- button:hover{background:#2e2e2e}
- button.on{background:#2c2c2c;border-color:#e9674a}
- svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
- .sep{width:1px;height:24px;background:#3a3a3a;margin:0 4px}
- #x{padding:0 11px}#x:hover{background:#6a2a22}
+ html,body{margin:0;background:transparent;overflow:hidden;user-select:none;font:14px "Segoe UI",system-ui,sans-serif;color:#f2f2f2}
+ #b{position:absolute;left:6px;top:6px;display:flex;align-items:center;gap:4px;height:50px;padding:0 8px;background:#2b2b2b;border:1px solid #555;border-radius:10px;box-shadow:0 8px 24px #000b}
+ .it{position:relative;display:flex;align-items:center;justify-content:center;gap:4px;height:38px;min-width:42px;padding:0 8px;background:transparent;border:0;border-radius:6px;color:#f2f2f2;cursor:pointer;font:inherit}
+ .it:hover{background:#3b3b3b}
+ .it.sel{background:#3d3d3d;border:1px solid #666;cursor:default}
+ .it.sel::after{content:"";position:absolute;left:12px;right:12px;bottom:3px;height:3px;border-radius:2px;background:#e9674a}
+ svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+ svg.ch{width:12px;height:12px}
+ .sep{width:1px;height:26px;background:#555;margin:0 4px}
+ #m{position:absolute;left:6px;top:60px;min-width:190px;padding:5px;background:#2b2b2b;border:1px solid #555;border-radius:8px;box-shadow:0 8px 24px #000b;display:none}
+ #m button{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 10px;background:transparent;border:0;border-radius:5px;color:#f2f2f2;font:inherit;cursor:pointer;text-align:left}
+ #m button:hover{background:#3b3b3b}
+ #m .t{width:14px;color:#e9674a}
 </style>
 <div id="b">
- <button class="on" data-a="rect"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z" stroke-dasharray="3 2.2"/></svg>Rectangle</button>
- <button data-a="window"><svg viewBox="0 0 24 24"><path d="M3.5 5h17v14h-17zM3.5 9h17"/></svg>Window</button>
- <button data-a="full"><svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg>Full screen</button>
+ <div class="it sel" title="Screenshot"><svg viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13.5" r="3.3"/></svg></div>
+ <button class="it" id="mode" title="Capture mode"><svg id="mi" viewBox="0 0 24 24"><use href="#i-rect"/></svg><svg class="ch" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
  <span class="sep"></span>
- <button id="x" data-a="cancel" title="Cancel (Esc)"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+ <button class="it" id="x" title="Cancel (Esc)"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 </div>
-<script>document.getElementById('b').onclick=(e)=>{const b=e.target.closest('button'); if(b) window.bar.act(b.dataset.a);};</script>
+<div id="m">
+ <button data-a="rect"><span class="t">✓</span><svg viewBox="0 0 24 24"><use href="#i-rect"/></svg>Rectangle</button>
+ <button data-a="window"><span class="t"></span><svg viewBox="0 0 24 24"><use href="#i-win"/></svg>Window</button>
+ <button data-a="full"><span class="t"></span><svg viewBox="0 0 24 24"><use href="#i-full"/></svg>Full screen</button>
+</div>
+<svg width="0" height="0" style="position:absolute"><defs>
+ <symbol id="i-rect" viewBox="0 0 24 24"><path d="M4 4h16v16H4z" stroke-dasharray="3 2.2"/></symbol>
+ <symbol id="i-win" viewBox="0 0 24 24"><path d="M3.5 5h17v14h-17zM3.5 9h17"/></symbol>
+ <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></symbol></defs></svg>
+<script>
+const m=document.getElementById('m'); let open=false;
+function setOpen(v){ open=v; m.style.display=v?'block':'none'; window.bar.resize(v?150:0); }
+document.getElementById('mode').onclick=(e)=>{ e.stopPropagation(); setOpen(!open); };
+document.getElementById('x').onclick=()=>window.bar.act('cancel');
+m.onclick=(e)=>{ const b=e.target.closest('button'); if(!b) return; setOpen(false); window.bar.act(b.dataset.a); };
+document.onclick=()=>{ if(open) setOpen(false); };
+</script>

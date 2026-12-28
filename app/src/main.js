@@ -206,7 +206,7 @@ async function frontWindowPng() {
 }
 function showBar() {
   const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-  const W = 470, H = 66;
+  const W = 190, H = 62;
   if (bar && !bar.isDestroyed()) bar.close();
   bar = new BrowserWindow({ width: W, height: H, x: Math.round(d.bounds.x + (d.bounds.width - W) / 2), y: d.bounds.y + 20, frame: false, transparent: true, resizable: false, movable: false, skipTaskbar: true, focusable: false, alwaysOnTop: true, hasShadow: false, show: false, webPreferences: { preload: path.join(__dirname, 'ui', 'bar-preload.js'), contextIsolation: true, sandbox: true } });
   bar.setAlwaysOnTop(true, 'screen-saver', 1);
@@ -214,6 +214,7 @@ function showBar() {
   bar.once('ready-to-show', () => { if (bar && !bar.isDestroyed()) { bar.showInactive(); bar.setAlwaysOnTop(true, 'screen-saver', 1); } });
   bar.on('closed', () => { bar = null; });
 }
+ipcMain.on('bar-resize', (_e, extra) => { if (bar && !bar.isDestroyed()) { const b = bar.getBounds(); bar.setBounds({ x: b.x, y: b.y, width: Math.max(b.width, 230), height: 62 + (Number(extra) || 0) }); } });
 const hideBar = () => { if (bar && !bar.isDestroyed()) bar.close(); };
 ipcMain.on('bar-act', async (_e, act) => {
   if (act === 'rect') return; // the overlay is already waiting for a rectangle
@@ -335,6 +336,7 @@ app.whenReady().then(async () => {
     flowShots = { full: raw, win: raw }; showBar(); await wait(2500);
     check(bar && !bar.isDestroyed() && bar.isVisible(), 'bar window is visible');
     if (process.env.KB_SHOT && bar) fs.writeFileSync(process.env.KB_SHOT, (await bar.webContents.capturePage()).toPNG());
+    if (process.env.KB_SHOT && bar) { await bar.webContents.executeJavaScript("document.getElementById('mode').click()"); await wait(700); fs.writeFileSync(process.env.KB_SHOT + '.menu.png', (await bar.webContents.capturePage()).toPNG()); await bar.webContents.executeJavaScript("document.onclick()"); await wait(300); }
     ipcMain.emit('bar-act', {}, 'cancel'); await wait(800); check(!bar && !job, 'cancel closes the bar and captures nothing');
     flowShots = { full: raw, win: raw }; showBar(); await wait(1500);
     ipcMain.emit('bar-act', {}, 'window'); await wait(4000); check(!bar && job && job.raw && job.raw.length > 1000, 'Window button: bar closed, window image went into the scan');
