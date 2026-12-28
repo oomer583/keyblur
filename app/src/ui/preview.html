@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8"><title>keyblur</title>
 <style>
  *{box-sizing:border-box}
- body{margin:0;background:#3a3c41;color:#eee;font:14px "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;height:100vh;overflow:hidden;user-select:none}
+ body{margin:0;background:#232323;color:#eee;font:14px "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;height:100vh;overflow:hidden;user-select:none}
  svg.ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
  svg.ic .f{fill:currentColor;stroke:none}
  /* top toolbar, same idea as the Windows Snipping Tool: new + mode + delay | tools | save + copy */
@@ -32,7 +32,7 @@
  #prev i{display:block;border-radius:50%}
  #cropbar{display:none;align-items:center;gap:4px}
  #cropbar .ib{height:36px}
- #wrap{flex:1;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;padding:26px;min-height:0;background:#3a3c41 repeating-linear-gradient(45deg,#3d3f44 0 12px,#3a3c41 12px 24px)}
+ #wrap{flex:1;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;padding:26px;min-height:0;background:#232323}
  #stage{position:relative;display:inline-block;overflow:hidden;box-shadow:0 0 0 1px #000,0 6px 26px #000c;background:#111;flex:none}
  #img{display:block}
  #ann{position:absolute;left:0;top:0;pointer-events:none;touch-action:none}
@@ -63,6 +63,7 @@
  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
  <symbol id="i-rect" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" stroke-dasharray="3.2 2.6"/></symbol>
  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></symbol>
+ <symbol id="i-win" viewBox="0 0 24 24"><path d="M3.5 5h17v14h-17zM3.5 9h17"/></symbol>
  <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7"/><path d="M12 13.5V9.5M10 3h4"/></symbol>
  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
  <symbol id="i-select" viewBox="0 0 24 24"><path d="M6 3l12 8-5.2 1.4L10.5 18z"/></symbol>
@@ -101,7 +102,7 @@
   <button class="ib" id="b-copy" title="Copy (Ctrl+C): always the fully redacted picture"><svg class="ic"><use href="#i-copy"/></svg></button>
   <button class="ib" id="b-more" title="More"><svg class="ic"><use href="#i-dots"/></svg></button>
  </div>
- <div class="menu" id="m-mode" style="left:56px"><button data-mode="rect"><span class="tick"></span><svg class="ic"><use href="#i-rect"/></svg>Rectangle</button><button data-mode="full"><span class="tick"></span><svg class="ic"><use href="#i-full"/></svg>Full screen</button></div>
+ <div class="menu" id="m-mode" style="left:56px"><button data-mode="rect"><span class="tick"></span><svg class="ic"><use href="#i-rect"/></svg>Rectangle</button><button data-mode="window"><span class="tick"></span><svg class="ic"><use href="#i-win"/></svg>Window</button><button data-mode="full"><span class="tick"></span><svg class="ic"><use href="#i-full"/></svg>Full screen</button></div>
  <div class="menu" id="m-delay" style="left:108px"><button data-d="0"><span class="tick"></span>No delay</button><button data-d="3"><span class="tick"></span>3 seconds</button><button data-d="5"><span class="tick"></span>5 seconds</button><button data-d="10"><span class="tick"></span>10 seconds</button></div>
  <div class="menu" id="m-more" style="right:12px;left:auto;min-width:260px"><button data-more="folders"><span class="tick"></span>One folder per project</button><button data-more="open"><span class="tick"></span>Open the save folder</button></div>
  <div class="menu" id="fly"><div class="row" id="sws"></div><label>Size</label><input type="range" id="size" min="2" max="24" value="6"><div id="prev"><i></i></div></div>
@@ -126,7 +127,7 @@ kb.onReady(({image,regions:r})=>{ regions=r; revealed=new Set(); resetEditor(); 
 
 // ---------- top bar: capture mode + delay menus ----------
 let cfg={mode:'rect',delay:0,projectFolders:true};
-function showCfg(){ $('mode-ic').innerHTML='<use href="#i-'+(cfg.mode==='full'?'full':'rect')+'"/>'; $('delay-t').textContent=cfg.delay?cfg.delay+'s':'';
+function showCfg(){ $('mode-ic').innerHTML='<use href="#i-'+(cfg.mode==='full'?'full':cfg.mode==='window'?'win':'rect')+'"/>'; $('delay-t').textContent=cfg.delay?cfg.delay+'s':'';
   document.querySelectorAll('#m-mode button').forEach(b=>b.firstChild.textContent=b.dataset.mode===cfg.mode?'✓':''); document.querySelectorAll('#m-delay button').forEach(b=>b.firstChild.textContent=(+b.dataset.d)===cfg.delay?'✓':''); document.querySelector('#m-more [data-more=folders] .tick').textContent=cfg.projectFolders?'✓':''; }
 kb.settings().then(s=>{ cfg=s; showCfg(); });
 function menu(id,btn){ const m=$(id), was=m.classList.contains('show'); closeMenus(); if(!was){ m.classList.add('show'); const r=$(btn).getBoundingClientRect(); m.style.left=r.left+'px'; } }

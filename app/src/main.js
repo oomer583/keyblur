@@ -184,11 +184,37 @@ ipcMain.handle('edit', async (_e, d) => { // d = { ann: dataURL|null (drawing la
 ipcMain.handle('wm', async (_e, d) => { const w = Math.round(d && d.w), h = Math.round(d && d.h); if (!(w > 0 && h > 0)) return null; const p = await pillFor(w, h); return p ? { url: 'data:image/png;base64,' + p.png.toString('base64'), w: p.w, h: p.h } : null; });
 ipcMain.handle('copy', async () => { if (!job || !job.ready) return false; await toClipboard(); return true; });
 // capture mode (rectangle / full screen) and delay are remembered like in the Snipping Tool; the hotkeys follow them
-const cfgGet = () => { const st = readSettings(); return { mode: st.mode === 'full' ? 'full' : 'rect', delay: [0, 3, 5, 10].includes(st.delay) ? st.delay : 0, projectFolders: st.projectFolders !== false }; };
+const cfgGet = () => { const st = readSettings(); return { mode: ['full', 'window'].includes(st.mode) ? st.mode : 'rect', delay: [0, 3, 5, 10].includes(st.delay) ? st.delay : 0, projectFolders: st.projectFolders !== false }; };
 ipcMain.handle('cfg-get', () => cfgGet());
 ipcMain.on('open-folder', () => { shell.openPath(outDir()); });
-ipcMain.handle('cfg-set', (_e, c) => { const st = readSettings(); st.mode = c && c.mode === 'full' ? 'full' : 'rect'; st.delay = c && [0, 3, 5, 10].includes(c.delay) ? c.delay : 0; st.projectFolders = !(c && c.projectFolders === false); try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e2) { /* not critical */ } return cfgGet(); });
-async function startFlow() { const c = cfgGet(); if (c.delay) await new Promise((r) => setTimeout(r, c.delay * 1000)); return c.mode === 'full' ? safe() : startSelect(); }
+ipcMain.handle('cfg-set', (_e, c) => { const st = readSettings(); st.mode = c && ['full', 'window'].includes(c.mode) ? c.mode : 'rect'; st.delay = c && [0, 3, 5, 10].includes(c.delay) ? c.delay : 0; st.projectFolders = !(c && c.projectFolders === false); try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e2) { /* not critical */ } return cfgGet(); });
+
+// Window mode: a small picker lists the open windows (live thumbnails); the chosen window is captured on its own and goes through the normal scan.
+let picker = null, pickList = [];
+async function startWindowPick(fakeSrcs) {
+  if (preview && !preview.isDestroyed()) preview.hide();
+  await new Promise((r) => setTimeout(r, 200));
+  let srcs;
+  try { srcs = fakeSrcs || await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 3840, height: 2160 } }); }
+  catch (e) { new Notification({ title: 'keyblur', body: 'Could not list windows: ' + e.message }).show(); return; }
+  pickList = srcs.filter((s) => s.name && !s.thumbnail.isEmpty() && s.thumbnail.getSize().width > 60 && !/^keyblur/i.test(s.name));
+  if (picker && !picker.isDestroyed()) picker.close();
+  picker = new BrowserWindow({ width: 980, height: 640, title: 'keyblur', autoHideMenuBar: true, icon: path.join(__dirname, '..', 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon-256.png'), webPreferences: { preload: path.join(__dirname, 'ui', 'pick-preload.js'), contextIsolation: true, sandbox: true } });
+  picker.loadFile(path.join(__dirname, 'ui', 'pick.html'));
+  picker.webContents.once('did-finish-load', () => {
+    const small = pickList.map((s) => { const sz = s.thumbnail.getSize(), k = Math.min(1, 480 / sz.width); return { id: s.id, name: s.name, thumb: s.thumbnail.resize({ width: Math.round(sz.width * k) }).toDataURL() }; });
+    picker.webContents.send('list', small);
+  });
+  picker.on('closed', () => { picker = null; });
+}
+ipcMain.on('pick-cancel', () => { if (picker && !picker.isDestroyed()) picker.close(); });
+ipcMain.on('pick-choose', (_e, id) => {
+  const s = pickList.find((x) => x.id === id);
+  if (picker && !picker.isDestroyed()) picker.close();
+  if (!s) return;
+  setTimeout(() => onHotkey(s.thumbnail.toPNG()).catch((e) => console.error('keyblur HATA:', e)), 150);
+});
+async function startFlow() { const c = cfgGet(); if (c.delay) await new Promise((r) => setTimeout(r, c.delay * 1000)); return c.mode === 'full' ? safe() : c.mode === 'window' ? startWindowPick() : startSelect(); }
 ipcMain.on('newshot', () => { if (preview && !preview.isDestroyed()) preview.hide(); setTimeout(() => startFlow(), 250); });
 ipcMain.handle('save', async (_e, n) => {
   if (!job || !job.ready) return null;
@@ -289,6 +315,22 @@ app.whenReady().then(async () => {
     }
     if (process.env.KB_SHOT) { await ev("document.querySelector('[data-tool=pen]').click()"); await ptr('pointerdown', gx - 80, gy - 40); await ptr('pointermove', gx + 60, gy - 20); await ptr('pointerup', gx + 60, gy - 20); await wait(500); const img = await preview.webContents.capturePage(); fs.writeFileSync(process.env.KB_SHOT, img.toPNG()); }
     console.log(bad ? 'EDITTEST FAILED' : 'EDITTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
+  }
+  const pt = process.argv.indexOf('--picktest'); // window-mode test: open a dummy window, list windows, choose it, check the capture reaches the scan
+  if (pt > 0) {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const dummy = new BrowserWindow({ width: 500, height: 300, title: 'Dummy test window' }); dummy.loadURL('data:text/html,<body style="background:%23246;color:white;font-size:40px">hello window</body>'); await wait(1500);
+    // no window manager in the test sandbox, so the real window list is empty there: use a fake source built from a test image when needed
+    const fakeImg = process.argv[pt + 1] ? nativeImage.createFromPath(process.argv[pt + 1]) : null;
+    if (fakeImg) { await startWindowPick([{ id: 'window:fake:0', name: 'Dummy test window', thumbnail: fakeImg }]); await wait(2500); } else { await startWindowPick(); await wait(2500); }
+    const names = pickList.map((x) => x.name); console.log('picker lists:', names.join(' | '));
+    let bad = 0; const check = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) bad++; };
+    check(names.some((n) => /Dummy test window/.test(n)), 'dummy window is listed');
+    check(picker && !picker.isDestroyed(), 'picker window is open');
+    if (process.env.KB_SHOT && picker) fs.writeFileSync(process.env.KB_SHOT, (await picker.webContents.capturePage()).toPNG());
+    const d = pickList.find((x) => /Dummy test window/.test(x.name));
+    if (d) { ipcMain.emit('pick-choose', {}, d.id); await wait(4000); check(job && job.raw && job.raw.length > 1000, 'chosen window went into the scan (job created)'); check(!picker, 'picker closed'); }
+    console.log(bad ? 'PICKTEST FAILED' : 'PICKTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
   }
   const st = process.argv.indexOf('--selecttest'); // selector test: fake the library's OK and SAVE events with a real image, check nothing raw leaks
   if (st > 0) {
