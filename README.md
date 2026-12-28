@@ -6,9 +6,9 @@ Take a screenshot, and keyblur hides the secrets in it (API keys, tokens, passwo
 
 ## ✨ What it does
 1. Press **Ctrl+Shift+K** (or **PrintScreen**, if Windows does not keep it for the Snipping Tool), or click **New** in the preview. A small capture bar appears at the top of the screen, like the Snipping Tool's:
-   - **Rectangle** (default): drag over the area you want, press the ✓. The mode you pick (Rectangle or Window) is remembered until you change it.
+   - **Rectangle** (default): drag over the area you want, press the ✓. The mode you pick (Rectangle, Window or Full screen) is remembered until you change it.
    - **Window**: hover a window, it lights up, click it. You get that window **as it looks on screen**, so a window in front of it stays visible.
-   - **Full screen**, and **✕** to cancel (also Esc).
+   - **Full screen**: the screen dims, click once anywhere to capture it (so nothing is captured the instant you press the shortcut). **✕** or Esc cancels.
 2. keyblur captures the screen itself, *before* the bar or the selector appear. The raw screenshot is never written to disk or to the clipboard. While it scans, the clipboard holds only a short placeholder text.
 3. Local OCR reads the **clean** capture (never your drawings), rules find the secrets, and a preview opens with every hidden region marked.
 4. In the preview you can draw with the **pen**, **highlighter** and **eraser**, **crop**, and **undo / redo**. Drawings sit in their own layer above the blur: the eraser only removes strokes and can never uncover a hidden region. The "Captured by Keyblur" mark is added last and cannot be drawn over or cropped away.

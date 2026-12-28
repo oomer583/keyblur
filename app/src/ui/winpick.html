@@ -8,7 +8,7 @@
 <div id="h"></div><div id="t"></div><div id="hint">Click a window to capture it (Esc = cancel)</div>
 <script>
 let wins=[], cur=-1; const h=document.getElementById('h'), t=document.getElementById('t');
-window.wp.onWins((l)=>{ wins=l; });
+window.wp.onWins((l)=>{ wins=l; if(l.length&&l[0].f) document.getElementById('hint').textContent='Click anywhere to capture the full screen (Esc = cancel)'; });
 const hit=(x,y)=>wins.findIndex(w=>x>=w.x&&x<w.x+w.w&&y>=w.y&&y<w.y+w.h); // list is front to back: the first window under the cursor is the one you see there
 addEventListener('mousemove',(e)=>{ cur=hit(e.clientX,e.clientY); if(cur<0){h.style.display=t.style.display='none';return;} const w=wins[cur], c=w.c;
   Object.assign(h.style,{display:'block',left:c.x+'px',top:c.y+'px',width:c.w+'px',height:c.h+'px'}); // the glow shows what a click will capture
