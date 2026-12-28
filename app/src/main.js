@@ -111,13 +111,18 @@ function getSelector() {
   selector.on('cancel', () => { cleanShot = null; flowShots = null; hideBar(); });
   return selector;
 }
+let flowStartedAt = 0;
 const startSelect = async () => {
+  // A second press while a selection is already starting or open would take another screenshot (with our own overlay in it) and open a second overlay.
+  // flowShots is set for the whole selection and cleared when it is cancelled, finished or fails; the time limit stops a lost cancel from blocking the hotkey for good.
+  if (flowShots && Date.now() - flowStartedAt < 30000) { console.log('keyblur: a selection is already open, ignoring this press'); return; }
+  flowStartedAt = Date.now();
   console.log('keyblur: opening selector');
   flowShots = { full: null };
   try { cleanShot = await captureScreen(); flowShots.full = cleanShot; } catch (_e) { cleanShot = null; } // taken before the overlay is shown
   const m0 = cfgGet().mode; // the mode chosen last time stays until you change it
   if (m0 === 'window' || m0 === 'full') { showBar(m0); return startWinPick(m0 === 'full'); }
-  return getSelector().startCapture().then(() => showBar('rect')).catch((e) => { console.error('keyblur: selector failed, using full screen:', e); cleanShot = null; hideBar(); safe(); });
+  return getSelector().startCapture().then(() => { console.log('keyblur: selector ready after', Date.now() - flowStartedAt, 'ms'); showBar('rect'); }).catch((e) => { console.error('keyblur: selector failed, using full screen:', e); cleanShot = null; flowShots = null; hideBar(); safe(); });
 };
 
 const safe = () => onHotkey().catch((e) => { console.error("keyblur HATA:", e); try { clipboard.writeText(""); } catch {} });
@@ -426,6 +431,14 @@ app.whenReady().then(async () => {
     check(winPickWin && !winPickWin.isDestroyed() && barMode === 'full', 'next capture starts in Full screen mode (waits for a click)');
     ipcMain.emit('bar-act', {}, 'rect'); await wait(1500); ipcMain.emit('bar-act', {}, 'cancel'); await wait(800);
     check(cfgGet().mode === 'rect', 'back to Rectangle (left as default after the test)');
+    { // pressing the hotkey several times in a row must open ONE selection, not pile up screenshots and overlays
+      saveMode('window'); testWins = [{ x: 0, y: 0, w: 300, h: 200, title: 'A' }]; job = null;
+      let opened = 0; const origLog = console.log; console.log = (...a) => { if (a[0] === 'keyblur: opening selector') opened++; origLog(...a); };
+      await Promise.all([startSelect(), startSelect(), startSelect()]); console.log = origLog;
+      check(opened === 1, 'three presses in a row open one selection, got ' + opened);
+      ipcMain.emit('bar-act', {}, 'cancel'); await wait(800); saveMode('rect'); testWins = null;
+      check(!flowShots && cfgGet().mode === 'rect', 'after cancelling, the next press is accepted again and the mode is back to Rectangle');
+    }
     console.log(bad ? 'BARTEST FAILED' : 'BARTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
   }
   const st = process.argv.indexOf('--selecttest'); // selector test: fake the library's OK and SAVE events with a real image, check nothing raw leaks
