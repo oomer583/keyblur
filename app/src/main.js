@@ -167,6 +167,7 @@ async function onHotkey(testRaw, annotated) {
   await clipboard.write([new ClipboardItem({ 'image/png': new Blob([r.out], { type: 'image/png' }) })]); // clipboard: ALWAYS all regions closed, whatever is toggled later (Electron 45: write() takes ClipboardItem[])
   let savedTo = null;
   if (cfgGet().autoSave) { try { const dir = outDir(); savedTo = names.uniquePath(dir, {}); fs.writeFileSync(savedTo, await composed(new Set())); console.log('keyblur: auto-saved the redacted picture'); } catch (e) { savedTo = null; console.error('keyblur: auto-save failed:', e.message); } } // never the raw picture: composed(new Set()) closes every region
+  console.log(`keyblur: Screenshot captured (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
   notify(`Screenshot captured (${((Date.now() - t0) / 1000).toFixed(1)} s). The clipboard has the fully redacted image.${savedTo ? ' Saved to ' + path.basename(path.dirname(savedTo)) + '.' : ''} Click to edit.`);
   if (preview && !preview.isDestroyed()) { preview.flashFrame(true); } // the taskbar button blinks until you open the window (the focus handler stops it)
   const plain = await redactRaw(raw, r.regions, r.revealed);
