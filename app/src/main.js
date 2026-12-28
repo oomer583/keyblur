@@ -375,7 +375,9 @@ app.whenReady().then(async () => {
         await ev("document.getElementById('b-undo').click()"); await wait(300);
       }
     }
-    if (process.env.KB_SHOT) { await ev("document.querySelector('[data-tool=pen]').click()"); await ptr('pointerdown', gx - 80, gy - 40); await ptr('pointermove', gx + 60, gy - 20); await ptr('pointerup', gx + 60, gy - 20); await wait(500); const img = await preview.webContents.capturePage(); fs.writeFileSync(process.env.KB_SHOT, img.toPNG()); }
+    if (process.env.KB_SHOT) { await ev("document.querySelector('[data-tool=pen]').click()"); await ptr('pointerdown', gx - 80, gy - 40); await ptr('pointermove', gx + 60, gy - 20); await ptr('pointerup', gx + 60, gy - 20); await wait(300);
+      await ev("document.querySelector('[data-tool=hl]').click()"); for (let r = 0; r < 2; r++) { const yy = gy + 40 + r * 26; await ptr('pointerdown', gx - 90, yy); await ptr('pointermove', gx - 20, yy + 3); await ptr('pointermove', gx + 90, yy - 2); await ptr('pointerup', gx + 90, yy - 2); }
+      await ev("document.querySelector('[data-tool=hl]').click()"); await ev("document.querySelectorAll('.sw')[4].click()"); await wait(300); await ev("document.querySelector('[data-tool=hl]').click()"); await ptr('pointerdown', gx - 60, gy + 100); await ptr('pointermove', gx - 55, gy + 150); await ptr('pointerup', gx - 55, gy + 150); await wait(500); const img = await preview.webContents.capturePage(); fs.writeFileSync(process.env.KB_SHOT, img.toPNG()); }
     console.log(bad ? 'EDITTEST FAILED' : 'EDITTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
   }
   const bt = process.argv.indexOf('--bartest'); // capture bar + window picker test
