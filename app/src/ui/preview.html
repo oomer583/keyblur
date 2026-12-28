@@ -103,7 +103,7 @@
  </div>
  <div class="grp">
   <button class="ib" id="copy" title="Save (Enter)" disabled><svg class="ic"><use href="#i-save"/></svg></button>
-  <button class="ib" id="b-copy" title="Copy (Ctrl+C): always the fully redacted picture"><svg class="ic"><use href="#i-copy"/></svg></button>
+  <button class="ib" id="b-copy" title="Copy (Ctrl+C): regions you opened stay open in the copy, all others stay hidden"><svg class="ic"><use href="#i-copy"/></svg></button>
   <button class="ib" id="b-more" title="More"><svg class="ic"><use href="#i-dots"/></svg></button>
  </div>
  <div class="menu" id="m-mode" style="left:56px"><button data-mode="rect"><span class="tick"></span><svg class="ic"><use href="#i-rect"/></svg>Rectangle</button><button data-mode="window"><span class="tick"></span><svg class="ic"><use href="#i-win"/></svg>Window</button><button data-mode="full"><span class="tick"></span><svg class="ic"><use href="#i-full"/></svg>Full screen</button></div>
@@ -124,7 +124,7 @@
 let seenTimer=null;
 function armSeen(){ clearTimeout(seenTimer); seenTimer=setTimeout(()=>{ const stop=()=>{ $('wrap').classList.remove('pulse'); ['mousedown','keydown','wheel'].forEach(t=>window.removeEventListener(t,stop,true)); window.removeEventListener('mousemove',move,true); }; let moved=0; const move=()=>{ if(++moved>6) stop(); }; ['mousedown','keydown','wheel'].forEach(t=>window.addEventListener(t,stop,true)); window.addEventListener('mousemove',move,true); },1200); }
 kb.onReady(({image,regions:r})=>{ regions=r; revealed=new Set(); resetEditor(); $('wrap').classList.remove('pulse'); void $('wrap').offsetWidth; $('wrap').classList.add('pulse'); armSeen(); $('img').src=image; $('fog').style.display='none'; $('copy').disabled=false;
-   $('msg').textContent=r.length? r.length+' region(s) hidden · hover a region and click to show/hide it · the clipboard always has the fully redacted picture · Save keeps regions as you see them' : 'No secrets found · the clipboard has the original screenshot';
+   $('msg').textContent=r.length? r.length+' region(s) hidden · hover a region and click to show/hide it · the automatic copy is fully hidden · Copy (Ctrl+C) keeps the regions you opened · Save always hides every region' : 'No secrets found · the clipboard has the original screenshot';
    $('img').onload=()=>{ layout(); document.querySelectorAll('.eye').forEach(e=>e.remove()); regions.forEach(mkEye); }; });
 function mkEye(g){ const d=document.createElement('div'); d.className='eye'+(revealed.has(g.id)?' rev':''); d._g=g; place(d); d.innerHTML='<span>👁</span>';
   d.onclick=async()=>{ $('img').src=await kb.toggle(g.id); d.classList.toggle('rev'); revealed.has(g.id)?revealed.delete(g.id):revealed.add(g.id); }; $('stage').appendChild(d); }
@@ -197,7 +197,7 @@ $('cropok').onclick=()=>{ if(!pend) return; const c=rectOf(pend); crop={x:Math.r
 $('cropno').onclick=cancelPend; $('cropreset').onclick=()=>{ crop=null; placeCrop(); btns(); commit(); };
 function undo(){ if(!undoSt.length) return; redoSt.push(JSON.stringify(strokes)); strokes=JSON.parse(undoSt.pop()); render(); btns(); commit(); }
 function redo(){ if(!redoSt.length) return; undoSt.push(JSON.stringify(strokes)); strokes=JSON.parse(redoSt.pop()); render(); btns(); commit(); }
-$('b-undo').onclick=undo; $('b-redo').onclick=redo; $('b-copy').onclick=async()=>{ clearTimeout(ct); await kb.edit({ann:strokes.length?ann.toDataURL('image/png'):null,crop}); $('msg').textContent='Copied · the clipboard has the fully redacted picture'; };
+$('b-undo').onclick=undo; $('b-redo').onclick=redo; $('b-copy').onclick=async()=>{ clearTimeout(ct); await kb.edit({ann:strokes.length?ann.toDataURL('image/png'):null,crop}); const r=await kb.copy(); $('msg').textContent=r&&r.open? 'Copied · '+r.open+' region(s) you opened are VISIBLE in this copy' : 'Copied · every region is hidden in the copy'; };
 $('b-new').onclick=()=>kb.newShot();
 function resetEditor(){ strokes=[]; undoSt=[]; redoSt=[]; cur=null; crop=null; pend=null; setTool('select'); $('cropbar').style.display='none'; placeCrop(); render(); btns(); }
 

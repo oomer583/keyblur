@@ -14,7 +14,7 @@ Take a screenshot, and keyblur hides the secrets in it (API keys, tokens, passwo
 4. In the preview you can draw with the **pen**, **highlighter** and **eraser**, **crop**, and **undo / redo**. Drawings sit in their own layer above the blur: the eraser only removes strokes and can never uncover a hidden region. The "Captured by Keyblur" mark is added last and cannot be drawn over or cropped away.
 5. **Ctrl+V** pastes the fully redacted image. **Save** asks for a project name (Enter = use it, Esc = skip naming) and writes `2026-12-27 14-58 project topic.png` to `Pictures/keyblur/<project>/` (one folder per project, can be switched off in the "…" menu). Only the project name is remembered, never the image. A delay of 3, 5 or 10 seconds can be set next to **New**.
 
-Hover a region and an eye icon appears: click it to show or hide that one region. The clipboard always stays fully hidden, a saved file shows the regions as you left them.
+Hover a region and an eye icon appears: click it to show or hide that one region. The automatic copy right after the capture is always fully hidden, and so is every saved file. Only when you press Copy (Ctrl+C) yourself, the regions you opened on purpose stay open in that copy (the editor tells you how many), so you can share exactly what you chose.
 
 ## 🧱 The blur cannot be undone
 A normal blur or pixelation keeps information that tools like Depix and Unredacter can recover. keyblur throws the secret's pixels away and draws **made-up blurred text** that does not depend on the secret at all. The tests check this directly: scrambling the pixels under a block gives a byte-identical result.
@@ -97,7 +97,7 @@ npx electron . --no-sandbox --bartest in.png           # capture bar, window pic
 
 ## 🤖 AI use disclosure
 Built with AI assistance (Claude, by Anthropic) for the 12 Days of AI hackathon.
-- **Author (oomer583):** the idea, the requirements, every design decision (local-only, own capture, clipboard always hidden, labels stay visible, non-reversible blur, the "engine is done" test criteria), and all testing on a real PC: he collected the real screenshots, ran every build and reported every miss.
+- **Author (oomer583):** the idea, the requirements, every design decision (local-only, own capture, automatic copy and saved files always fully hidden (only an explicit Copy keeps what you opened), labels stay visible, non-reversible blur, the "engine is done" test criteria), and all testing on a real PC: he collected the real screenshots, ran every build and reported every miss.
 - **Claude wrote** most of the code in `app/`, `bench/` and `testdata/`, working from the author's requirements and test results.
 - **Open-source code reused (disclosed):** the area-selection overlay comes from the MIT-licensed [electron-screenshots](https://github.com/nashaofu/screenshots) (and `react-screenshots`), window positions come from the Apache-2.0 `node-screenshots`. keyblur never uses their clipboard or save defaults: every selection goes through keyblur's own scan first. See [THIRD_PARTY.md](THIRD_PARTY.md).
 - All test secrets are fake. The fake keys in `app/test/redact_test.js` are random fixtures, not real keys.

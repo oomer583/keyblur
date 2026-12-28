@@ -211,7 +211,7 @@ async function composed(revealedSet) {
   }
   return watermark(img);
 }
-const toClipboard = async () => { const b = await composed(new Set()); await clipboard.write([new ClipboardItem({ 'image/png': new Blob([b], { type: 'image/png' }) })]); };
+const toClipboard = async (rev = new Set()) => { const b = await composed(rev); await clipboard.write([new ClipboardItem({ 'image/png': new Blob([b], { type: 'image/png' }) })]); };
 ipcMain.handle('edit', async (_e, d) => { // d = { ann: dataURL|null (drawing layer, natural size), crop: {x,y,w,h}|null }
   if (!job || !job.ready) return false;
   const ann = d && typeof d.ann === 'string' && d.ann.startsWith('data:image/png;base64,') ? Buffer.from(d.ann.slice(22), 'base64') : null;
@@ -233,7 +233,8 @@ ipcMain.handle('addbox', async (_e, b) => { // the person drew a box over someth
   return { id, x0, y0, x1, y1, image: 'data:image/png;base64,' + (await redactRaw(job.raw, job.regions, job.revealed)).toString('base64') };
 });
 ipcMain.handle('wm', async (_e, d) => { const w = Math.round(d && d.w), h = Math.round(d && d.h); if (!(w > 0 && h > 0)) return null; const p = await pillFor(w, h); return p ? { url: 'data:image/png;base64,' + p.png.toString('base64'), w: p.w, h: p.h } : null; });
-ipcMain.handle('copy', async () => { if (!job || !job.ready) return false; await toClipboard(); return true; });
+// The automatic copies (after the capture, after each edit) always have every region closed. Only the Copy button / Ctrl+C keeps the regions the person OPENED on purpose.
+ipcMain.handle('copy', async () => { if (!job || !job.ready) return { ok: false, open: 0 }; await toClipboard(job.revealed); return { ok: true, open: job.revealed.size }; });
 // capture mode (rectangle / full screen) and delay are remembered like in the Snipping Tool; the hotkeys follow them
 const saveMode = (m) => { const st = readSettings(); st.mode = ['window', 'full'].includes(m) ? m : 'rect'; try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e) { /* not critical */ } };
 const cfgGet = () => { const st = readSettings(); return { mode: ['window', 'full'].includes(st.mode) ? st.mode : 'rect', delay: [0, 3, 5, 10].includes(st.delay) ? st.delay : 0, projectFolders: st.projectFolders !== false, autoSave: st.autoSave === true, saveDir: saveDirPath() }; };
@@ -360,7 +361,7 @@ ipcMain.handle('save', async (_e, n) => {
   const st0 = readSettings(); const active = (n && n.project) || (st0.recent && st0.recent[0]) || '';
   if (cfgGet().projectFolders && names.clean(active)) { dir = path.join(dir, names.clean(active)); fs.mkdirSync(dir, { recursive: true }); }
   const f = names.uniquePath(dir, n || {});
-  fs.writeFileSync(f, await composed(job.revealed)); // the saved FILE shows regions as toggled (opened ones stay readable), the clipboard never does
+  fs.writeFileSync(f, await composed(new Set())); // a saved FILE always has every region closed, whatever was opened in the editor (only the Copy button can carry an opened region)
   if (n && n.project) { // only the project NAME is remembered, never the image
     const st = readSettings(); st.recent = names.pushRecent(st.recent, n.project);
     try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e) { /* not critical */ }
@@ -428,7 +429,7 @@ app.whenReady().then(async () => {
   }
   const bx = process.argv.indexOf('--blurtest'); // manual box test: draw a box in the real editor with real pointer events, check the pixels
   if (bx > 0) {
-    const sharp = require('sharp'); const raw = fs.readFileSync(process.argv[bx + 1]); const ev = (js) => preview.webContents.executeJavaScript(js); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const sharp = require('sharp'); const tmpb = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-blur-')); app.setPath('pictures', tmpb); app.setPath('userData', path.join(tmpb, 'ud')); const raw = fs.readFileSync(process.argv[bx + 1]); const ev = (js) => preview.webContents.executeJavaScript(js); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     let bad = 0; const check = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) bad++; };
     await onHotkey(raw); while (!job || !job.ready) await wait(200); await wait(600);
     const before = job.regions.length, m = await sharp(raw).metadata();
@@ -451,9 +452,18 @@ app.whenReady().then(async () => {
     await wait(800);
     check(job.regions.length === cnt + 1, 'dragging with the Hide tool adds a region');
     check((await ev("document.querySelectorAll('.eye').length")) === eyes0 + 1, 'the box drawn in the editor gets an eye icon (it can be shown again)');
-    // clipboard / copy always has every box closed, even after the person reveals one
+    // the automatic clipboard has every box closed; an explicit Copy keeps what the person opened; Save never does
     const id = r.id; job.revealed.add(id); const cb = await composed(new Set()); const cbRaw = await sharp(cb).removeAlpha().raw().toBuffer(); let d2 = 0; for (let y = box.y0; y < box.y1; y++) for (let x = box.x0; x < box.x1; x++) { const p = (y * m.width + x) * 3; d2 += Math.abs(orig[p] - cbRaw[p]); }
-    check(d2 / ((box.x1 - box.x0) * (box.y1 - box.y0)) > 1, 'the clipboard version keeps the manual box closed even if it is revealed in the editor');
+    check(d2 / ((box.x1 - box.x0) * (box.y1 - box.y0)) > 1, 'the closed version keeps the manual box closed even if it is revealed in the editor');
+    const readClip = async () => { const it = await clipboard.read(); const bl = await it[0].getType('image/png'); return sharp(Buffer.from(await bl.arrayBuffer())).removeAlpha().raw().toBuffer(); };
+    const diffIn = (buf) => { let d = 0; for (let y = box.y0; y < box.y1; y++) for (let x = box.x0; x < box.x1; x++) { const p = (y * m.width + x) * 3; d += Math.abs(orig[p] - buf[p]) + Math.abs(orig[p + 1] - buf[p + 1]) + Math.abs(orig[p + 2] - buf[p + 2]); } return d / ((box.x1 - box.x0) * (box.y1 - box.y0) * 3); };
+    const rv = await ev("kb.copy()"); const cOpen = await readClip();
+    check(rv.ok && rv.open >= 1 && diffIn(cOpen) < 1, 'an explicit Copy keeps the region the person opened (' + rv.open + ' open)');
+    job.revealed.delete(id); await ev("kb.edit({ann:null,crop:null})"); await wait(400);
+    check(diffIn(await readClip()) > 3, 'the automatic copy after an edit is closed again');
+    job.revealed.add(id); await ev("kb.edit({ann:null,crop:null})"); await wait(400);
+    check(diffIn(await readClip()) > 3, 'an edit never re-copies an opened region on its own');
+    const sv = await ev("kb.save({project:'t',topic:''})"); const savedBuf = await sharp(sv).removeAlpha().raw().toBuffer(); check(diffIn(savedBuf) > 3, 'a saved file has the opened region closed anyway');
     console.log(bad ? 'BLURTEST FAILED' : 'BLURTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
   }
   const u = process.argv.indexOf('--uitest'); // UI test: scan an image, drive the naming popup with real key events, check the saved files
