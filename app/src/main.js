@@ -25,20 +25,25 @@ function regionsHit(regs, x, y, upto) { return regs.slice(0, upto).some((g) => x
 async function captureScreen() {
   const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const size = { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) };
+  const t0 = Date.now();
   const srcs = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
   const src = srcs.find((s) => String(s.display_id) === String(d.id)) || srcs[0];
-  return src.thumbnail.toPNG();
+  const t1 = Date.now(); const png = src.thumbnail.toPNG();
+  console.log(`keyblur timing: screen grab ${t1 - t0} ms, PNG encode ${Date.now() - t1} ms (${size.width}x${size.height})`);
+  return png;
 }
 
 // Scan a raw PNG buffer; resolves with {regions, out}. Used by the hotkey and by the self-test.
 async function scan(raw) {
-  const lines = await ocr.ocr(raw);
-  const regions = mergeBoxes(detectFromLines(lines));
+  const tA = Date.now();
+  const lines = await ocr.ocr(raw); const tB = Date.now();
+  const regions = mergeBoxes(detectFromLines(lines)); const tC = Date.now();
   if (process.env.KEYBLUR_DUMP) { // debug only: what OCR read and which regions were chosen (contains the screen TEXT - use fake secrets)
     try { fs.writeFileSync(path.join(os.homedir(), 'keyblur-dump.json'), JSON.stringify({ lines, regions }, null, 1)); } catch (e) { console.error(e); }
   }
   const revealed = new Set();
   const out = await redact(raw, regions, revealed);
+  console.log(`keyblur timing: OCR ${tB - tA} ms, detect ${tC - tB} ms, redact ${Date.now() - tC} ms, ${regions.length} region(s)`);
   return { regions, revealed, out };
 }
 
@@ -129,7 +134,7 @@ const startSelect = async () => {
     await new Promise((r) => setTimeout(r, 250));
   }
   flowShots = { full: null };
-  try { cleanShot = await captureScreen(); flowShots.full = cleanShot; } catch (_e) { cleanShot = null; } // taken before the overlay is shown
+  try { cleanShot = await captureScreen(); flowShots.full = cleanShot; console.log('keyblur timing: clean shot ready', Date.now() - flowStartedAt, 'ms after the key press'); } catch (_e) { cleanShot = null; } // taken before the overlay is shown
   const m0 = cfgGet().mode; // the mode chosen last time stays until you change it
   if (m0 === 'window' || m0 === 'full') { showBar(m0); return startWinPick(m0 === 'full'); }
   return getSelector().startCapture().then(() => { console.log('keyblur: selector ready after', Date.now() - flowStartedAt, 'ms'); showBar('rect'); }).catch((e) => { console.error('keyblur: selector failed, using full screen:', e); cleanShot = null; flowShots = null; hideBar(); safe(); });
