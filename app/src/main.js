@@ -118,6 +118,11 @@ const startSelect = async () => {
   if (flowShots && Date.now() - flowStartedAt < 30000) { console.log('keyblur: a selection is already open, ignoring this press'); return; }
   flowStartedAt = Date.now();
   console.log('keyblur: opening selector');
+  // An older flow (forgotten for 30 s) can still have its overlay and bar on screen. Close them first, or the new screenshot would contain them.
+  if (flowShots || winPickWin || (bar && !bar.isDestroyed())) {
+    closeWinPick(); hideBar(); try { if (selector) await selector.endCapture(); } catch (_e) { /* already closed */ }
+    await new Promise((r) => setTimeout(r, 250));
+  }
   flowShots = { full: null };
   try { cleanShot = await captureScreen(); flowShots.full = cleanShot; } catch (_e) { cleanShot = null; } // taken before the overlay is shown
   const m0 = cfgGet().mode; // the mode chosen last time stays until you change it
