@@ -55,6 +55,8 @@ function notify(body) {
   lastNote.on('action', () => { if (preview && !preview.isDestroyed()) { preview.show(); preview.focus(); } });
   lastNote.on('failed', (_e, err) => console.error('keyblur: notification failed:', err));
   lastNote.on('click', () => { if (preview && !preview.isDestroyed()) { preview.show(); preview.focus(); } });
+  lastNote.on('show', () => console.log('keyblur: notification shown'));
+  console.log('keyblur: notification supported:', Notification.isSupported(), '- showing now');
   lastNote.show();
 }
 
