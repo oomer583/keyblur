@@ -303,6 +303,14 @@ app.whenReady().then(async () => {
   // Windows shows notifications only for apps with an id. Running from source (npx electron .) has no installed shortcut,
   // so Electron's docs say to use the exe path as the id there; a packaged app uses the real id.
   if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'com.oomer583.keyblur' : process.execPath);
+  // Windows also wants a Start Menu shortcut that carries the same id, or the toast is dropped without any error.
+  // When run from source we create that one small shortcut ourselves (once). A packaged app gets it from its installer.
+  if (process.platform === 'win32' && !app.isPackaged) {
+    try {
+      const lnk = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'keyblur (dev).lnk');
+      if (!fs.existsSync(lnk)) shell.writeShortcutLink(lnk, 'create', { target: process.execPath, args: '"' + app.getAppPath() + '"', cwd: app.getAppPath(), description: 'keyblur (run from source)', appUserModelId: process.execPath });
+    } catch (e) { console.error('keyblur: could not create the dev Start Menu shortcut:', e.message); }
+  }
   // Privacy: keyblur never needs the network. Block every web request, and turn the spell checker off (it downloads a dictionary from Google).
   session.defaultSession.setSpellCheckerEnabled(false);
   session.defaultSession.setSpellCheckerLanguages([]);
