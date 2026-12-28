@@ -4,7 +4,7 @@ Take a screenshot, and keyblur hides the secrets in it (API keys, tokens, passwo
 
 **Status: v0.2 (`tools` branch), the redaction engine and the capture tools work on Windows. It is not a finished product** (see [Known limits](#-known-limits)).
 
-> **This is the `tools` branch.** It was created on **28 December 2026** (details below). [`main`](https://github.com/oomer583/keyblur/tree/main) keeps the earlier v0.1 until this branch is merged.
+> **This is the `tools` branch:** the newer work (capture bar, Window mode, editing tools, detector fixes). [`main`](https://github.com/oomer583/keyblur/tree/main) keeps the earlier v0.1 until this branch is merged.
 
 ## ✨ What it does
 1. Press **Ctrl+Shift+K** (or **PrintScreen**, if Windows does not keep it for the Snipping Tool), or click **New** in the preview. A small capture bar appears at the top of the screen, like the Snipping Tool's:
@@ -17,30 +17,6 @@ Take a screenshot, and keyblur hides the secrets in it (API keys, tokens, passwo
 5. **Ctrl+V** pastes the fully redacted image. **Save** asks for a project name (Enter = use it, Esc = skip naming) and writes `2026-12-27 14-58 project topic.png` to `Pictures/keyblur/<project>/` (one folder per project, can be switched off in the "…" menu). Only the project name is remembered, never the image. A delay of 3, 5 or 10 seconds can be set next to **New**.
 
 Hover a region and an eye icon appears: click it to show or hide that one region. The clipboard always stays fully hidden, a saved file shows the regions as you left them.
-
-## 🗓️ 28 December 2026: what was built today
-All of this was built and tested on **28 December 2026**, on the [`tools` branch](https://github.com/oomer583/keyblur/tree/tools) ([see every commit](https://github.com/oomer583/keyblur/commits/tools)).
-
-**Capture**
-- **Area selection (Rectangle).** Reuses the open-source selection overlay from [electron-screenshots](https://github.com/nashaofu/screenshots) (MIT). Its own OK and Save buttons are cancelled, so the raw image never reaches the clipboard or the disk: every selection goes through keyblur's scan first. The library's preload crashed inside Electron's sandbox (`Buffer is not defined`), so keyblur patches it at start-up.
-- **Scan the clean picture.** A test showed that a drawn arrow over a secret hid it from OCR (0 regions found instead of 2). Now the clean screen is captured *before* the overlay opens, that clean crop is scanned, and the regions are blurred on whatever you drew.
-- **Capture bar** like the Snipping Tool's: Rectangle / **Window** / Full screen / ✕, shown before the capture.
-- **Window mode:** hover a window, it lights up, click it. The picture is that window's rectangle cut from the clean screen, so windows in front of it stay visible.
-- **Delay** of 3, 5 or 10 seconds.
-
-**Preview and editing**
-- Preview window laid out like the Snipping Tool: top bar with New, delay, pen, highlighter, eraser, crop, undo / redo, save, copy.
-- Drawing sits in its own layer **above** the blur. The eraser only removes strokes and can never uncover a hidden region. The "Captured by Keyblur" mark is added last and cannot be drawn over or cropped away.
-- **One folder per project** in `Pictures/keyblur/` (can be switched off), app icon (a placeholder), plain dark background.
-
-**Detector fixes** (found on real screens)
-- Two ordinary words glued by OCR (`Loglar1yapistirirken`) were hidden as a "key". Fixed.
-- A secret in a URL path on a private host (`https://box.ngrok-free.app/mcp/<uuid>`) was missed in 163 of 200 tries. Fixed. Chat-app links and code-host repo names stay visible on purpose.
-- Real-screen check: a screenshot of a connector settings page with a private server address came out with the secret part fully hidden.
-
-**Tests added:** `--selecttest`, `--edittest`, `--bartest` (Electron), `glued_words_test.js`, more cases in `url_test.js`.
-
-**Not verified yet:** window order and edge size of Window mode on a real desktop, and the Windows notification after a capture. Both are listed under [Known limits](#-known-limits).
 
 ## 🧱 The blur cannot be undone
 A normal blur or pixelation keeps information that tools like Depix and Unredacter can recover. keyblur throws the secret's pixels away and draws **made-up blurred text** that does not depend on the secret at all. The tests check this directly: scrambling the pixels under a block gives a byte-identical result.
@@ -63,10 +39,10 @@ Provider keys (GitHub, OpenAI, Anthropic, AWS, Google, Slack, Stripe), JWTs, bea
 It handles dark and light themes, coloured chat bubbles, selected rows, secrets that wrap onto a second line, and small text.
 
 ## 📊 How well does it work?
-- Synthetic benchmark (`node app/test/parity.js <folder>`): 82 of 82 secrets covered, 4 of 50 decoys hidden by mistake, about 1.1 s per image on a 2-core sandbox. These numbers were measured before the 28 December detector fixes (see below) and have not been re-measured.
+- Synthetic benchmark (`node app/test/parity.js <folder>`): 82 of 82 secrets covered, 4 of 50 decoys hidden by mistake, about 1.1 s per image on a 2-core sandbox. These numbers were measured before the detector fixes listed below and have not been re-measured.
 - Leak test (`app/test/redact_test.js`) on real screenshots from one Windows 11 PC (Chrome, WhatsApp Web light and dark at two zoom levels, Telegram, VS Code, Notepad, PowerShell, Discord, plus 125% and 150% scaled copies): no readable piece of any fake secret is left, nothing outside the blocks changes, and the blocks do not depend on the secret.
 
-**28 December fixes found on a real screen:** two ordinary words that OCR glued together (`Loglar1yapistirirken`) were hidden as a "key", and a secret in a URL path on a private host (`https://box.ngrok-free.app/mcp/<uuid>`) was missed. Both are fixed and have regression tests (`glued_words_test.js`, `url_test.js`).
+**Fixes found on real screens:** two ordinary words that OCR glued together (`Loglar1yapistirirken`) were hidden as a "key", and a secret in a URL path on a private host (`https://box.ngrok-free.app/mcp/<uuid>`) was missed. Both are fixed and have regression tests (`glued_words_test.js`, `url_test.js`).
 
 **Be careful with these numbers:** the detector was tuned on the same images that score it, and every new kind of screen has found new misses so far. Treat the results as "works on the screens we tried", not as a guarantee.
 
