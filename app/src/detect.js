@@ -102,6 +102,10 @@ function entropyCandidates(line) {
     if (/^[a-z_\-]+$/.test(tok)) continue;
     if (!(/[A-Za-z]/.test(tok) && /\d/.test(tok))) continue;
     if (shannon(tok) < 3.6) continue;
+    // Two ordinary words glued by OCR ("Loglar1yapistirirken": the "ı" read as "1", the space too small to see) look like a token.
+    // A random key has many digits or many capitals; one digit and at most one capital is prose, not a key.
+    { const digits = (tok.match(/\d/g) || []).length, caps = (tok.match(/[A-Z]/g) || []).length;
+      if (digits <= 1 && caps <= 1 && !/[+\/=]/.test(tok)) continue; }
     if (isPlainUrlPath(line, m.index, tok)) continue;
     out.push(['entropy', m.index + off, m.index + off + tok.length]);
   }
