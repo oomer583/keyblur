@@ -89,7 +89,27 @@ function isPlainUrlPath(line, idx, tok, hostRulesOnly) {
   // gist.github.com is NOT included: a "secret gist" is protected only by its address.
   if (/^(?:[A-Za-z][A-Za-z0-9+.\-]*:\/\/)?(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|huggingface\.co)\/[^\s?#]*$/i.test(run)) return true;
   if (hostRulesOnly) return false;
-  return tok.split(/[\/\-._]/).every((seg) => seg.length < 8 || shannon(seg) < 3.1 || /^[A-Za-z]+$/.test(seg));
+  return tok.split(/[\/\-._]/).every((seg) => seg.length < 8 || shannon(seg) < 3.1 || /^[A-Za-z]+$/.test(seg) || isNameLike(seg));
+}
+
+// A user name such as "FakeInteraction4417" or "BlueRiver2093": letters (a long lowercase run, few capitals) and then at most a few digits.
+// A random key has digits spread through it, so it never fits this shape.
+function isNameLike(seg) {
+  const m = /^([A-Za-z]+)(\d{0,6})$/.exec(seg);
+  if (!m) return false;
+  const letters = m[1], caps = (letters.match(/[A-Z]/g) || []).length;
+  let run = 0, longest = 0;
+  for (const ch of letters) { if (/[a-z]/.test(ch)) { run++; if (run > longest) longest = run; } else run = 0; }
+  return longest >= 5 && caps <= 4 && caps <= 0.25 * letters.length;
+}
+
+// A file name ("Screenshot_2026-12-23_at_3.14.15_PM.png", "IMG_..._final.pdf") is not a secret: nobody hides a key behind a known file extension, and a date in a name is not random.
+// The entropy token stops at the dots, so look at the whole space-separated word around it.
+const FILE_EXT_RE = /\.(?:png|jpe?g|gif|webp|bmp|svg|heic|pdf|txt|md|docx?|xlsx?|pptx?|csv|zip|rar|7z|mp[34]|mov|mkv|avi|wav|html?|css|jsx?|tsx?|py|java|cs|cpp|rs|go|log)$/i;
+function isFileNameWord(line, tokStart, tokEnd) {
+  const before = (line.slice(0, tokStart).match(/\S*$/) || [''])[0], after = (line.slice(tokEnd).match(/^\S*/) || [''])[0];
+  const word = (before + line.slice(tokStart, tokEnd) + after).replace(/["'),;:]+$/, '');
+  return FILE_EXT_RE.test(word) || /\d{4}-\d{2}-\d{2}/.test(line.slice(tokStart, tokEnd));
 }
 
 function entropyCandidates(line) {
@@ -113,6 +133,7 @@ function entropyCandidates(line) {
     if (/^[a-z_\-]+$/.test(tok)) continue;
     if (!(/[A-Za-z]/.test(tok) && /\d/.test(tok))) continue;
     if (shannon(tok) < 3.6) continue;
+    if (isFileNameWord(line, m.index + off, m.index + off + tok.length)) continue;
     // Two ordinary words glued by OCR ("Loglar1yapistirirken": the "ı" read as "1", the space too small to see) look like a token.
     // A random key has many digits or many capitals; one digit and at most one capital is prose, not a key.
     { const digits = (tok.match(/\d/g) || []).length, caps = (tok.match(/[A-Z]/g) || []).length;
@@ -122,6 +143,9 @@ function entropyCandidates(line) {
       let run = 0, longest = 0; for (const ch of tok) { if (/[a-zçğıöşü]/.test(ch)) { run++; if (run > longest) longest = run; } else run = 0; }
       if (longest >= 10 && caps >= 1 && digits <= 4 && digits + caps <= 0.35 * tok.length && !/[+\/=]/.test(tok.replace(/(^|[^A-Za-z0-9])[ur]\//g, '$1'))) continue; }
     if (isPlainUrlPath(line, m.index, tok)) continue;
+    // OCR often loses the dot of "reddit.com" in an address bar, so the piece no longer looks like an address. A path of two or more
+    // slash-separated pieces that are all short, word-like or "Name1234" user names is still not a key (a random key has high-entropy pieces).
+    if (tok.includes('/') && tok.split('/').filter(Boolean).length >= 2 && tok.split(/[\/\-._]/).every((seg) => seg.length < 8 || shannon(seg) < 3.1 || /^[A-Za-z]+$/.test(seg) || isNameLike(seg))) continue;
     out.push(['entropy', m.index + off, m.index + off + tok.length]);
   }
   return out;
