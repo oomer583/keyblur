@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+ html,body{margin:0;background:transparent;overflow:hidden;user-select:none;font:14px "Segoe UI",system-ui,sans-serif}
+ #b{margin:6px;display:flex;align-items:center;gap:4px;padding:6px 8px;background:#161616;border:1.5px solid #3a3a3a;border-radius:12px;box-shadow:0 8px 26px #000b;color:#eee}
+ button{display:flex;align-items:center;gap:7px;height:38px;padding:0 13px;background:transparent;border:1.5px solid transparent;border-radius:8px;color:#e8e8e8;font:inherit;cursor:pointer}
+ button:hover{background:#2e2e2e}
+ button.on{background:#2c2c2c;border-color:#e9674a}
+ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+ .sep{width:1px;height:24px;background:#3a3a3a;margin:0 4px}
+ #x{padding:0 11px}#x:hover{background:#6a2a22}
+</style>
+<div id="b">
+ <button class="on" data-a="rect"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z" stroke-dasharray="3 2.2"/></svg>Rectangle</button>
+ <button data-a="window"><svg viewBox="0 0 24 24"><path d="M3.5 5h17v14h-17zM3.5 9h17"/></svg>Window</button>
+ <button data-a="full"><svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg>Full screen</button>
+ <span class="sep"></span>
+ <button id="x" data-a="cancel" title="Cancel (Esc)"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+</div>
+<script>document.getElementById('b').onclick=(e)=>{const b=e.target.closest('button'); if(b) window.bar.act(b.dataset.a);};</script>
