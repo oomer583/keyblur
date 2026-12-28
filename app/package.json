@@ -11,7 +11,10 @@
     "selftest": "electron . --no-sandbox --selftest",
     "mcp": "node src/mcp.js",
     "redact": "node src/cli.js",
-    "test:mcp": "node test/mcp_test.js"
+    "test:mcp": "node test/mcp_test.js",
+    "predist": "node -e \"require('./src/patch-selector')()\"",
+    "dist": "electron-builder --win nsis --x64 --publish never",
+    "pack:dir": "electron-builder --dir --publish never"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
@@ -23,6 +26,60 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "electron": "^45.8.2"
+    "electron": "^45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.oomer583.keyblur",
+    "productName": "keyblur",
+    "copyright": "keyblur contributors",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json",
+      "!**/test/**",
+      "!**/*.md"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/tesseract.js/**",
+      "node_modules/tesseract.js-core/**",
+      "node_modules/sharp/**",
+      "node_modules/@img/**",
+      "node_modules/node-screenshots*/**",
+      "node_modules/@node-screenshots/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "multiLanguageInstaller": true,
+      "installerLanguages": [
+        "en_US",
+        "ru_RU",
+        "tr_TR"
+      ],
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "keyblur",
+      "artifactName": "keyblur-setup-${version}.exe",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "deleteAppDataOnUninstall": false
+    }
   }
 }

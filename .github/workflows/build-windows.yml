@@ -1,0 +1,64 @@
+# Builds the Windows installer in the open, from the commit you see, and signs a build-provenance statement for it.
+# Anyone can read this file and the run logs. A downloaded installer can be checked with:
+#   gh attestation verify keyblur-setup-<version>.exe --repo oomer583/keyblur
+# (The installer is NOT code-signed, so Windows SmartScreen will warn about an unknown publisher.)
+name: Build Windows installer
+
+on:
+  push:
+    branches: [tools]
+    tags: ['v*']
+    paths: ['app/**', '.github/workflows/build-windows.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write        # only used to attach the installer to a release on a version tag
+  id-token: write        # build provenance
+  attestations: write    # build provenance
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - name: Detector tests (plain Node, no screen needed)
+        run: |
+          node test/url_test.js
+          node test/glued_words_test.js
+          node test/names_test.js
+      - name: Build installer
+        run: npm run dist
+      - name: SHA-256
+        shell: pwsh
+        run: |
+          Get-ChildItem dist/keyblur-setup-*.exe | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)" | Tee-Object -FilePath dist/SHA256SUMS.txt -Append
+          }
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: app/dist/keyblur-setup-*.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: keyblur-windows-installer
+          path: |
+            app/dist/keyblur-setup-*.exe
+            app/dist/SHA256SUMS.txt
+          if-no-files-found: error
+      - name: Attach to the release (version tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $files = (Get-ChildItem dist/keyblur-setup-*.exe).FullName
+          gh release create "${{ github.ref_name }}" $files dist/SHA256SUMS.txt --title "keyblur ${{ github.ref_name }}" --verify-tag --notes "Unsigned Windows installer, built by GitHub Actions from this tag. Check it with gh attestation verify <file> --repo oomer583/keyblur"
