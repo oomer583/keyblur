@@ -216,13 +216,20 @@ function startWinPick() {
   const o = process.platform === 'win32' ? screen.dipToScreenPoint({ x: d.bounds.x, y: d.bounds.y }) : { x: d.bounds.x * sf, y: d.bounds.y * sf };
   const W = Math.round(d.size.width * sf), H = Math.round(d.size.height * sf);
   winRects = listWindows().map((w) => { const x0 = Math.max(0, w.x - o.x), y0 = Math.max(0, w.y - o.y), x1 = Math.min(W, w.x + w.w - o.x), y1 = Math.min(H, w.y + w.h - o.y); return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, title: w.title }; }).filter((w) => w.w > 20 && w.h > 20);
+  // what a click captures: the window plus every window in front of it that overlaps it, each one whole (like the screen looks there)
+  const hits = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  winRects.forEach((w, i) => {
+    let x0 = w.x, y0 = w.y, x1 = w.x + w.w, y1 = w.y + w.h;
+    for (let j = 0; j < i; j++) { const f = winRects[j]; if (hits(w, f)) { x0 = Math.min(x0, f.x); y0 = Math.min(y0, f.y); x1 = Math.max(x1, f.x + f.w); y1 = Math.max(y1, f.y + f.h); } }
+    w.cap = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  });
   console.log('keyblur: window pick,', winRects.length, 'windows');
   winPickWin = new BrowserWindow({ x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height, frame: false, transparent: true, resizable: false, movable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false, show: false, webPreferences: { preload: path.join(__dirname, 'ui', 'winpick-preload.js'), contextIsolation: true, sandbox: true } });
   winPickWin.setAlwaysOnTop(true, 'screen-saver');
   winPickWin.loadFile(path.join(__dirname, 'ui', 'winpick.html'));
   winPickWin.webContents.once('did-finish-load', () => {
     if (!winPickWin || winPickWin.isDestroyed()) return;
-    winPickWin.webContents.send('wins', winRects.map((w) => ({ x: w.x / sf, y: w.y / sf, w: w.w / sf, h: w.h / sf, t: w.title })));
+    winPickWin.webContents.send('wins', winRects.map((w) => ({ x: w.x / sf, y: w.y / sf, w: w.w / sf, h: w.h / sf, c: { x: w.cap.x / sf, y: w.cap.y / sf, w: w.cap.w / sf, h: w.cap.h / sf }, t: w.title })));
     winPickWin.show(); winPickWin.focus();
     if (bar && !bar.isDestroyed()) bar.setAlwaysOnTop(true, 'screen-saver', 1);
   });
@@ -233,7 +240,7 @@ ipcMain.on('winpick', async (_e, i) => {
   if (!shots || !shots.full || !w) return;
   closeWinPick(); hideBar(); flowShots = null; cleanShot = null;
   let png;
-  try { png = await sharp(shots.full).extract({ left: Math.round(w.x), top: Math.round(w.y), width: Math.round(w.w), height: Math.round(w.h) }).png().toBuffer(); }
+  try { png = await sharp(shots.full).extract({ left: Math.round(w.cap.x), top: Math.round(w.cap.y), width: Math.round(w.cap.w), height: Math.round(w.cap.h) }).png().toBuffer(); }
   catch (e) { console.error('keyblur: window crop failed, using the full screen:', e.message); png = shots.full; }
   setTimeout(() => onHotkey(png).catch((e2) => console.error('keyblur HATA:', e2)), 120);
 });
@@ -380,14 +387,15 @@ app.whenReady().then(async () => {
     if (process.env.KB_SHOT && bar) { fs.writeFileSync(process.env.KB_SHOT, (await bar.webContents.capturePage()).toPNG()); await bar.webContents.executeJavaScript("document.getElementById('mode').click()"); await wait(700); fs.writeFileSync(process.env.KB_SHOT + '.menu.png', (await bar.webContents.capturePage()).toPNG()); await bar.webContents.executeJavaScript("document.onclick()"); await wait(300); }
     ipcMain.emit('bar-act', {}, 'cancel'); await wait(800); check(!bar && !job, 'cancel closes the bar and captures nothing');
     // window mode: three fake windows, front to back: terminal on top of chrome on top of notepad (physical px)
-    testWins = [{ x: 40, y: 30, w: 300, h: 100, title: 'Terminal' }, { x: 20, y: 20, w: 500, h: 200, title: 'Chrome' }, { x: 10, y: 10, w: 700, h: 280, title: 'Notepad' }];
+    // front to back. Terminal sticks out to the right/bottom of Chrome; Notepad is behind both and does not touch Photos
+    testWins = [{ x: 400, y: 100, w: 300, h: 150, title: 'Terminal' }, { x: 20, y: 20, w: 500, h: 200, title: 'Chrome' }, { x: 10, y: 10, w: 100, h: 60, title: 'Notepad' }, { x: 800, y: 20, w: 50, h: 50, title: 'Far window' }];
     flowShots = { full: raw }; cleanShot = raw; showBar(); await wait(1500);
     ipcMain.emit('bar-act', {}, 'window'); await wait(2500);
     check(winPickWin && !winPickWin.isDestroyed() && winPickWin.isVisible(), 'window picker overlay is open, bar stays'); check(bar && !bar.isDestroyed(), 'bar still there in window mode');
     if (process.env.KB_SHOT && winPickWin) fs.writeFileSync(process.env.KB_SHOT + '.pick.png', (await winPickWin.webContents.capturePage()).toPNG());
     ipcMain.emit('winpick', {}, 1); await wait(4500); // click "Chrome"
     const meta = job && job.raw ? await sharp(job.raw).metadata() : {};
-    check(meta.width === 500 && meta.height === 200, 'clicking Chrome captured exactly its rectangle (500x200), got ' + meta.width + 'x' + meta.height);
+    check(meta.width === 680 && meta.height === 230, 'clicking Chrome captured Chrome plus the whole Terminal in front of it that sticks out (680x230), got ' + meta.width + 'x' + meta.height);
     check(!winPickWin && !bar, 'picker and bar closed after the pick');
     job = null; testWins = null; flowShots = { full: raw }; showBar(); await wait(1500);
     ipcMain.emit('bar-act', {}, 'full'); await wait(4000); check(job && job.raw && job.raw.length === raw.length, 'Full screen button: whole screen went into the scan');

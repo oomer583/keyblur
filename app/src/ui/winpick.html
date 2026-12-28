@@ -10,9 +10,9 @@
 let wins=[], cur=-1; const h=document.getElementById('h'), t=document.getElementById('t');
 window.wp.onWins((l)=>{ wins=l; });
 const hit=(x,y)=>wins.findIndex(w=>x>=w.x&&x<w.x+w.w&&y>=w.y&&y<w.y+w.h); // list is front to back: the first window under the cursor is the one you see there
-addEventListener('mousemove',(e)=>{ cur=hit(e.clientX,e.clientY); if(cur<0){h.style.display=t.style.display='none';return;} const w=wins[cur];
-  Object.assign(h.style,{display:'block',left:w.x+'px',top:w.y+'px',width:w.w+'px',height:w.h+'px'});
-  t.textContent=w.t; Object.assign(t.style,{display:'block',left:Math.max(4,w.x+6)+'px',top:Math.max(4,w.y+6)+'px'}); });
+addEventListener('mousemove',(e)=>{ cur=hit(e.clientX,e.clientY); if(cur<0){h.style.display=t.style.display='none';return;} const w=wins[cur], c=w.c;
+  Object.assign(h.style,{display:'block',left:c.x+'px',top:c.y+'px',width:c.w+'px',height:c.h+'px'}); // the glow shows what a click will capture
+  t.textContent=w.t; Object.assign(t.style,{display:'block',left:Math.max(4,c.x+6)+'px',top:Math.max(4,c.y+6)+'px'}); });
 addEventListener('mousedown',(e)=>{ if(e.button!==0) return; const i=hit(e.clientX,e.clientY); if(i>=0) window.wp.pick(i); });
 addEventListener('keydown',(e)=>{ if(e.key==='Escape') window.wp.cancel(); });
 addEventListener('contextmenu',(e)=>{ e.preventDefault(); window.wp.cancel(); });
