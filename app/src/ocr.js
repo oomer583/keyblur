@@ -19,7 +19,8 @@ async function createOcr({ extra = true, strips = Math.min(6, Math.max(2, requir
     workers.push(w);
   }
   // returns lines: [[{t,x0,y0,x1,y1}]] in ORIGINAL image pixels
-  async function pass(input, upscale, mode) {
+  async function pass(input, upscale, mode) { const t0 = Date.now(); try { return await pass_(input, upscale, mode); } finally { console.log(`keyblur timing: OCR pass ${upscale}x${mode ? ' ' + mode : ''} ${Date.now() - t0} ms (${workers.length} workers)`); } }
+  async function pass_(input, upscale, mode) {
     const meta = await sharp(input).metadata();
     const H = meta.height, W = meta.width;
     const stats = await sharp(input).removeAlpha().greyscale().stats();

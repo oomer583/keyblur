@@ -22,14 +22,27 @@ const outDir = () => { let d = saveDirPath(); try { fs.mkdirSync(d, { recursive:
 const stamp = () => { const n = new Date(), p = (x) => String(x).padStart(2, '0'); return `${n.getFullYear()}-${p(n.getMonth() + 1)}-${p(n.getDate())} ${p(n.getHours())}-${p(n.getMinutes())}-${p(n.getSeconds())}`; };
 
 function regionsHit(regs, x, y, upto) { return regs.slice(0, upto).some((g) => x >= g.x0 - 4 && x < g.x1 + 4 && y >= g.y0 - 4 && y < g.y1 + 4); }
+// Screen grab. Electron's desktopCapturer can take seconds on a slow PC, so the native grab (node-screenshots, Apache-2.0, already used for the window list) goes first.
+// Anything unexpected (no matching monitor, other size) falls back to desktopCapturer, the old way.
+async function nativeGrab(d, size) {
+  const { Monitor } = require('node-screenshots'); const sf = d.scaleFactor || 1, b = d.bounds, near = (a, c) => Math.abs(a - c) <= 2;
+  const hit = Monitor.all().filter((m) => (near(m.x(), Math.round(b.x * sf)) && near(m.y(), Math.round(b.y * sf)) && near(m.width(), Math.round(b.width * sf)) && near(m.height(), Math.round(b.height * sf))) || (near(m.x(), b.x) && near(m.y(), b.y) && near(m.width(), b.width) && near(m.height(), b.height)));
+  if (hit.length !== 1) throw new Error('no single matching monitor (' + hit.length + ')');
+  const img = await hit[0].captureImage();
+  if (!near(img.width, size.width) || !near(img.height, size.height)) throw new Error('unexpected size ' + img.width + 'x' + img.height);
+  return { img, png: await img.toPng() };
+}
 async function captureScreen() {
   const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const size = { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) };
   const t0 = Date.now();
+  try { const g = await nativeGrab(d, size); console.log(`keyblur timing: native screen grab + PNG ${Date.now() - t0} ms (${size.width}x${size.height})`); return Buffer.from(g.png); }
+  catch (e) { console.log('keyblur: native grab not used (' + e.message + '), using desktopCapturer'); }
+  const t1 = Date.now();
   const srcs = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
   const src = srcs.find((s) => String(s.display_id) === String(d.id)) || srcs[0];
-  const t1 = Date.now(); const png = src.thumbnail.toPNG();
-  console.log(`keyblur timing: screen grab ${t1 - t0} ms, PNG encode ${Date.now() - t1} ms (${size.width}x${size.height})`);
+  const t2 = Date.now(); const png = src.thumbnail.toPNG();
+  console.log(`keyblur timing: desktopCapturer grab ${t2 - t1} ms, PNG encode ${Date.now() - t2} ms (${size.width}x${size.height})`);
   return png;
 }
 
