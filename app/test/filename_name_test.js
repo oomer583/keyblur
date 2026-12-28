@@ -13,6 +13,8 @@ const rnd = ['Zk3pQ9', 'xL2mVb', '7NwT4y', 'RsHj8c'].join('');
 const keep = [
   'renaming the files from "Screenshot_2026-12-23_at_3.14.15_PM.png" to a searchable name',
   'saved as Screenshot_2026-12-23_at_3.14.15_PM.png today',
+  'from \u201cScreenshot_2026-12-23_at_3.14.15_PM.png\u201d to a',
+  'from \u201cfinal_report_for_the_big_client_v2.pdf\u201d to a',
   'report_final_2026-12-23_v2_approved_by_me.pdf',
   'reddit.com/user/FakeInteraction4417/',
   'redditcom/user/FakeInteraction4417/',

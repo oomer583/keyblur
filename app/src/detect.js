@@ -108,7 +108,7 @@ function isNameLike(seg) {
 const FILE_EXT_RE = /\.(?:png|jpe?g|gif|webp|bmp|svg|heic|pdf|txt|md|docx?|xlsx?|pptx?|csv|zip|rar|7z|mp[34]|mov|mkv|avi|wav|html?|css|jsx?|tsx?|py|java|cs|cpp|rs|go|log)$/i;
 function isFileNameWord(line, tokStart, tokEnd) {
   const before = (line.slice(0, tokStart).match(/\S*$/) || [''])[0], after = (line.slice(tokEnd).match(/^\S*/) || [''])[0];
-  const word = (before + line.slice(tokStart, tokEnd) + after).replace(/["'),;:]+$/, '');
+  const word = (before + line.slice(tokStart, tokEnd) + after).replace(/["'\u201c\u201d\u2018\u2019\u00bb)\],;:.!?]+$/, '');
   return FILE_EXT_RE.test(word) || /\d{4}-\d{2}-\d{2}/.test(line.slice(tokStart, tokEnd));
 }
 
