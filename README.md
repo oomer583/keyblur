@@ -15,7 +15,7 @@ Take a screenshot, and keyblur hides the secrets in it (API keys, tokens, passwo
 Hover a region and an eye icon appears: click it to show or hide that one region. The clipboard always stays fully hidden, a saved file shows the regions as you left them.
 
 ## 🗓️ 28 December 2026: what was built today
-All of this was built and tested on **28 December 2026**, on the [`tools` branch](https://github.com/oomer583/keyblur/tree/tools) (17 commits, [see the list](https://github.com/oomer583/keyblur/commits/tools)).
+All of this was built and tested on **28 December 2026**, on the [`tools` branch](https://github.com/oomer583/keyblur/tree/tools) ([see every commit](https://github.com/oomer583/keyblur/commits/tools)).
 
 **Capture**
 - **Area selection (Rectangle).** Reuses the open-source selection overlay from [electron-screenshots](https://github.com/nashaofu/screenshots) (MIT). Its own OK and Save buttons are cancelled, so the raw image never reaches the clipboard or the disk: every selection goes through keyblur's scan first. The library's preload crashed inside Electron's sandbox (`Buffer is not defined`), so keyblur patches it at start-up.
