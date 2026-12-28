@@ -113,9 +113,8 @@ function getSelector() {
 }
 const startSelect = async () => {
   console.log('keyblur: opening selector');
-  flowShots = { full: null, win: null };
+  flowShots = { full: null };
   try { cleanShot = await captureScreen(); flowShots.full = cleanShot; } catch (_e) { cleanShot = null; } // taken before the overlay is shown
-  flowShots.win = await frontWindowPng();
   return getSelector().startCapture().then(() => showBar()).catch((e) => { console.error('keyblur: selector failed, using full screen:', e); cleanShot = null; hideBar(); safe(); });
 };
 
@@ -194,20 +193,56 @@ ipcMain.handle('cfg-set', (_e, c) => { const st = readSettings(); st.mode = c &&
 // Capture bar (like the Snipping Tool's): after New / the hotkey a small bar sits at the top with Rectangle / Window / Full screen / Cancel.
 // Everything is captured BEFORE the bar and the overlay appear (clean full screen + the window that was in front), so they never show up in the picture.
 let bar = null, flowShots = null;
-async function frontWindowPng() {
+const sharp = require('sharp');
+let testWins = null; // tests only: fake window list
+// open windows, front to back, in physical screen pixels (title-less shell windows, minimized windows and our own windows left out)
+function listWindows() {
+  if (testWins) return testWins;
   try {
     const NS = require('node-screenshots');
     const own = new Set([process.pid, ...app.getAppMetrics().map((m) => m.pid)]);
-    const wins = NS.Window.all().filter((w) => { try { return !w.isMinimized() && w.width() > 80 && w.height() > 60 && !own.has(w.pid()) && String(w.title()).trim() !== ''; } catch (_e) { return false; } });
-    const w = wins.find((x) => { try { return x.isFocused(); } catch (_e) { return false; } }) || wins[0]; // list is sorted front to back
-    if (!w) return null;
-    return await (await w.captureImage()).toPng();
-  } catch (e) { console.error('keyblur: window capture failed:', e.message); return null; }
+    let wins = NS.Window.all();
+    const fi = wins.findIndex((w) => { try { return w.isFocused(); } catch (_e) { return false; } });
+    if (fi > wins.length / 2) wins = wins.reverse(); // the focused window is near the front: make sure the list really is front to back
+    const ok = (w) => { try { return !w.isMinimized() && w.width() > 40 && w.height() > 30 && !own.has(w.pid()) && String(w.title()).trim() !== ''; } catch (_e) { return false; } };
+    return wins.filter(ok).map((w) => ({ x: w.x(), y: w.y(), w: w.width(), h: w.height(), title: String(w.title()) }));
+  } catch (e) { console.error('keyblur: window list failed:', e.message); return []; }
 }
+let winPickWin = null, winRects = [], barMode = 'rect';
+const closeWinPick = () => { if (winPickWin && !winPickWin.isDestroyed()) winPickWin.close(); winPickWin = null; };
+function startWinPick() {
+  closeWinPick();
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()), sf = d.scaleFactor;
+  const o = process.platform === 'win32' ? screen.dipToScreenPoint({ x: d.bounds.x, y: d.bounds.y }) : { x: d.bounds.x * sf, y: d.bounds.y * sf };
+  const W = Math.round(d.size.width * sf), H = Math.round(d.size.height * sf);
+  winRects = listWindows().map((w) => { const x0 = Math.max(0, w.x - o.x), y0 = Math.max(0, w.y - o.y), x1 = Math.min(W, w.x + w.w - o.x), y1 = Math.min(H, w.y + w.h - o.y); return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, title: w.title }; }).filter((w) => w.w > 20 && w.h > 20);
+  console.log('keyblur: window pick,', winRects.length, 'windows');
+  winPickWin = new BrowserWindow({ x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height, frame: false, transparent: true, resizable: false, movable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false, show: false, webPreferences: { preload: path.join(__dirname, 'ui', 'winpick-preload.js'), contextIsolation: true, sandbox: true } });
+  winPickWin.setAlwaysOnTop(true, 'screen-saver');
+  winPickWin.loadFile(path.join(__dirname, 'ui', 'winpick.html'));
+  winPickWin.webContents.once('did-finish-load', () => {
+    if (!winPickWin || winPickWin.isDestroyed()) return;
+    winPickWin.webContents.send('wins', winRects.map((w) => ({ x: w.x / sf, y: w.y / sf, w: w.w / sf, h: w.h / sf, t: w.title })));
+    winPickWin.show(); winPickWin.focus();
+    if (bar && !bar.isDestroyed()) bar.setAlwaysOnTop(true, 'screen-saver', 1);
+  });
+  winPickWin.on('closed', () => { winPickWin = null; });
+}
+ipcMain.on('winpick', async (_e, i) => {
+  const shots = flowShots, w = winRects[i];
+  if (!shots || !shots.full || !w) return;
+  closeWinPick(); hideBar(); flowShots = null; cleanShot = null;
+  let png;
+  try { png = await sharp(shots.full).extract({ left: Math.round(w.x), top: Math.round(w.y), width: Math.round(w.w), height: Math.round(w.h) }).png().toBuffer(); }
+  catch (e) { console.error('keyblur: window crop failed, using the full screen:', e.message); png = shots.full; }
+  setTimeout(() => onHotkey(png).catch((e2) => console.error('keyblur HATA:', e2)), 120);
+});
+ipcMain.on('winpick-cancel', () => { closeWinPick(); hideBar(); flowShots = null; cleanShot = null; });
 function showBar() {
   const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const W = 190, H = 62;
   if (bar && !bar.isDestroyed()) bar.close();
+  barMode = 'rect';
   bar = new BrowserWindow({ width: W, height: H, x: Math.round(d.bounds.x + (d.bounds.width - W) / 2), y: d.bounds.y + 20, frame: false, transparent: true, resizable: false, movable: false, skipTaskbar: true, focusable: false, alwaysOnTop: true, hasShadow: false, show: false, webPreferences: { preload: path.join(__dirname, 'ui', 'bar-preload.js'), contextIsolation: true, sandbox: true } });
   bar.setAlwaysOnTop(true, 'screen-saver', 1);
   bar.loadFile(path.join(__dirname, 'ui', 'bar.html'));
@@ -216,16 +251,23 @@ function showBar() {
 }
 ipcMain.on('bar-resize', (_e, extra) => { if (bar && !bar.isDestroyed()) { const b = bar.getBounds(); bar.setBounds({ x: b.x, y: b.y, width: Math.max(b.width, 230), height: 62 + (Number(extra) || 0) }); } });
 const hideBar = () => { if (bar && !bar.isDestroyed()) bar.close(); };
+const setBarMode = (m) => { barMode = m; if (bar && !bar.isDestroyed()) bar.webContents.send('mode', m); };
 ipcMain.on('bar-act', async (_e, act) => {
-  if (act === 'rect') return; // the overlay is already waiting for a rectangle
-  const shots = flowShots; flowShots = null; cleanShot = null;
-  hideBar();
+  if (act === 'rect') { // back to the rectangle overlay (e.g. after Window)
+    if (barMode === 'rect' || !flowShots) return;
+    closeWinPick(); setBarMode('rect'); cleanShot = flowShots.full;
+    return getSelector().startCapture().catch((e) => console.error('keyblur: selector failed:', e));
+  }
+  if (act === 'window') { // the overlay is replaced by the window picker: hover a window, click it
+    if (barMode === 'window' || !flowShots) return;
+    setBarMode('window'); try { if (selector) await selector.endCapture(); } catch (_e2) { /* already closed */ }
+    return startWinPick();
+  }
+  const shots = flowShots; flowShots = null; cleanShot = null; // full screen or cancel
+  closeWinPick(); hideBar();
   try { if (selector) await selector.endCapture(); } catch (_e2) { /* already closed */ }
-  if (act === 'cancel' || !shots) return;
-  let png = act === 'window' ? shots.win : shots.full;
-  if (!png) { png = shots.full; if (act === 'window') new Notification({ title: 'keyblur', body: 'No window found, captured the full screen instead.' }).show(); }
-  if (!png) return;
-  setTimeout(() => onHotkey(png).catch((e) => console.error('keyblur HATA:', e)), 150);
+  if (act === 'cancel' || !shots || !shots.full) return;
+  setTimeout(() => onHotkey(shots.full).catch((e) => console.error('keyblur HATA:', e)), 150);
 });
 async function startFlow() { const c = cfgGet(); if (preview && !preview.isDestroyed() && preview.isVisible()) { preview.hide(); await new Promise((r) => setTimeout(r, 250)); } if (c.delay) await new Promise((r) => setTimeout(r, c.delay * 1000)); return startSelect(); }
 ipcMain.on('newshot', () => { if (preview && !preview.isDestroyed()) preview.hide(); setTimeout(() => startFlow(), 250); });
@@ -329,20 +371,26 @@ app.whenReady().then(async () => {
     if (process.env.KB_SHOT) { await ev("document.querySelector('[data-tool=pen]').click()"); await ptr('pointerdown', gx - 80, gy - 40); await ptr('pointermove', gx + 60, gy - 20); await ptr('pointerup', gx + 60, gy - 20); await wait(500); const img = await preview.webContents.capturePage(); fs.writeFileSync(process.env.KB_SHOT, img.toPNG()); }
     console.log(bad ? 'EDITTEST FAILED' : 'EDITTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
   }
-  const bt = process.argv.indexOf('--bartest'); // capture bar test: bar window shows, Full screen / Window / Cancel buttons route through the scan
+  const bt = process.argv.indexOf('--bartest'); // capture bar + window picker test
   if (bt > 0) {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const raw = fs.readFileSync(process.argv[bt + 1]); let bad = 0; const check = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) bad++; };
-    flowShots = { full: raw, win: raw }; showBar(); await wait(2500);
+    flowShots = { full: raw }; showBar(); await wait(2500);
     check(bar && !bar.isDestroyed() && bar.isVisible(), 'bar window is visible');
-    if (process.env.KB_SHOT && bar) fs.writeFileSync(process.env.KB_SHOT, (await bar.webContents.capturePage()).toPNG());
-    if (process.env.KB_SHOT && bar) { await bar.webContents.executeJavaScript("document.getElementById('mode').click()"); await wait(700); fs.writeFileSync(process.env.KB_SHOT + '.menu.png', (await bar.webContents.capturePage()).toPNG()); await bar.webContents.executeJavaScript("document.onclick()"); await wait(300); }
+    if (process.env.KB_SHOT && bar) { fs.writeFileSync(process.env.KB_SHOT, (await bar.webContents.capturePage()).toPNG()); await bar.webContents.executeJavaScript("document.getElementById('mode').click()"); await wait(700); fs.writeFileSync(process.env.KB_SHOT + '.menu.png', (await bar.webContents.capturePage()).toPNG()); await bar.webContents.executeJavaScript("document.onclick()"); await wait(300); }
     ipcMain.emit('bar-act', {}, 'cancel'); await wait(800); check(!bar && !job, 'cancel closes the bar and captures nothing');
-    flowShots = { full: raw, win: raw }; showBar(); await wait(1500);
-    ipcMain.emit('bar-act', {}, 'window'); await wait(4000); check(!bar && job && job.raw && job.raw.length > 1000, 'Window button: bar closed, window image went into the scan');
-    job = null; flowShots = { full: raw, win: null }; showBar(); await wait(1500);
-    ipcMain.emit('bar-act', {}, 'full'); await wait(4000); check(job && job.raw === raw || (job && job.raw && job.raw.length === raw.length), 'Full screen button: scan started');
-    const fw = await frontWindowPng(); console.log('frontWindowPng in sandbox:', fw ? fw.length + ' bytes' : 'null (no window manager here)');
+    // window mode: three fake windows, front to back: terminal on top of chrome on top of notepad (physical px)
+    testWins = [{ x: 40, y: 30, w: 300, h: 100, title: 'Terminal' }, { x: 20, y: 20, w: 500, h: 200, title: 'Chrome' }, { x: 10, y: 10, w: 700, h: 280, title: 'Notepad' }];
+    flowShots = { full: raw }; cleanShot = raw; showBar(); await wait(1500);
+    ipcMain.emit('bar-act', {}, 'window'); await wait(2500);
+    check(winPickWin && !winPickWin.isDestroyed() && winPickWin.isVisible(), 'window picker overlay is open, bar stays'); check(bar && !bar.isDestroyed(), 'bar still there in window mode');
+    if (process.env.KB_SHOT && winPickWin) fs.writeFileSync(process.env.KB_SHOT + '.pick.png', (await winPickWin.webContents.capturePage()).toPNG());
+    ipcMain.emit('winpick', {}, 1); await wait(4500); // click "Chrome"
+    const meta = job && job.raw ? await sharp(job.raw).metadata() : {};
+    check(meta.width === 500 && meta.height === 200, 'clicking Chrome captured exactly its rectangle (500x200), got ' + meta.width + 'x' + meta.height);
+    check(!winPickWin && !bar, 'picker and bar closed after the pick');
+    job = null; testWins = null; flowShots = { full: raw }; showBar(); await wait(1500);
+    ipcMain.emit('bar-act', {}, 'full'); await wait(4000); check(job && job.raw && job.raw.length === raw.length, 'Full screen button: whole screen went into the scan');
     console.log(bad ? 'BARTEST FAILED' : 'BARTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
   }
   const st = process.argv.indexOf('--selecttest'); // selector test: fake the library's OK and SAVE events with a real image, check nothing raw leaks

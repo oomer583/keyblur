@@ -36,4 +36,5 @@ document.getElementById('mode').onclick=(e)=>{ e.stopPropagation(); setOpen(!ope
 document.getElementById('x').onclick=()=>window.bar.act('cancel');
 m.onclick=(e)=>{ const b=e.target.closest('button'); if(!b) return; setOpen(false); window.bar.act(b.dataset.a); };
 document.onclick=()=>{ if(open) setOpen(false); };
+window.bar.onMode((mode)=>{ document.getElementById('mi').innerHTML='<use href="#i-'+(mode==='window'?'win':mode==='full'?'full':'rect')+'"/>'; m.querySelectorAll('button').forEach(b=>b.firstChild.textContent=b.dataset.a===mode?'✓':''); });
 </script>
