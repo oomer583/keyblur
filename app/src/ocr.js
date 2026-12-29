@@ -52,19 +52,71 @@ async function createOcr({ extra = true, strips = Math.min(6, Math.max(2, requir
     }));
     return parts.flat();
   }
+  // Reads ONE crop with ONE worker (no strip splitting) and returns lines in ORIGINAL image pixels (yOff = crop top in the original).
+  // Small crops (a coloured band, a few unsure rows) are cheap this way; splitting them over 6 workers made every strip tiny and slow.
+  async function readCrop(w, crop, upscale, mode, dark, yOff) {
+    let pipe = sharp(crop).removeAlpha().greyscale();
+    if (mode === 'light') pipe = pipe.threshold(170);
+    else if (dark) pipe = pipe.negate({ alpha: false });
+    if (upscale !== 1) { const m = await sharp(crop).metadata(); pipe = pipe.resize(Math.round(m.width * upscale), Math.round(m.height * upscale), { kernel: 'cubic' }); }
+    const r = await w.recognize(await pipe.png().toBuffer(), {}, { blocks: true });
+    const lines = [];
+    for (const b of r.data.blocks || []) for (const p of b.paragraphs) for (const l of p.lines) {
+      const ws = [];
+      for (const wd of l.words) {
+        const t = (wd.text || '').trim();
+        if (!t) continue;
+        ws.push({ c: wd.confidence, t, x0: wd.bbox.x0 / upscale, y0: wd.bbox.y0 / upscale + yOff, x1: wd.bbox.x1 / upscale, y1: wd.bbox.y1 / upscale + yOff });
+      }
+      if (ws.length) lines.push(ws);
+    }
+    return lines;
+  }
+  // Runs many crops in parallel, one crop per worker at a time. jobs: [{top, height, upscale, mode}]
+  async function readCrops(input, jobs, dark, W) {
+    const t0 = Date.now(); const res = jobs.map(() => []);
+    const queues = workers.map(() => []);
+    jobs.forEach((j, i) => queues[i % workers.length].push(i));
+    await Promise.all(queues.map(async (q, wi) => {
+      for (const i of q) {
+        const j = jobs[i];
+        const crop = await sharp(input).extract({ left: 0, top: j.top, width: W, height: j.height }).png().toBuffer();
+        res[i] = await readCrop(workers[wi], crop, j.upscale, j.mode, dark, j.top);
+      }
+    }));
+    console.log(`keyblur timing: OCR crops ${jobs.length} x ${jobs[0] ? jobs[0].upscale : 0}x${jobs[0] && jobs[0].mode ? ' ' + jobs[0].mode : ''} ${Date.now() - t0} ms (${workers.length} workers)`);
+    return res;
+  }
   // Read at native size first. If OCR is unsure of itself (many low-confidence words = small/blurry text),
   // read again at 2x, then 3x (tiny text such as 80% zoom needs 3x). Big screens cap the scale to bound the work.
   const lowShare = (lines) => {
     const ws = lines.flat().filter((w) => w.t.length >= 4);
     return ws.length ? ws.filter((w) => w.c < 60).length / ws.length : 0;
   };
+  // Rows that hold unsure words (low confidence), merged into row ranges.
+  function unsureRanges(lines, H) {
+    const r = [];
+    for (const l of lines) if (l.some((w) => w.t.length >= 4 && w.c < 60)) r.push([Math.max(0, Math.floor(Math.min(...l.map((w) => w.y0))) - 8), Math.min(H, Math.ceil(Math.max(...l.map((w) => w.y1))) + 8)]);
+    r.sort((a, b) => a[0] - b[0]);
+    const m = [];
+    for (const x of r) { const last = m[m.length - 1]; if (last && x[0] <= last[1] + 12) last[1] = Math.max(last[1], x[1]); else m.push([...x]); }
+    return m;
+  }
   async function ocr(input) {
     const meta = await sharp(input).metadata();
+    const dark = (await sharp(input).removeAlpha().greyscale().stats()).channels[0].mean < 127;
     let lines = await pass(input, 1);
     for (const scale of [2, 3]) {
       if (lowShare(lines) <= unsure) break;
       if (meta.width * meta.height * scale * scale > 12e6) break;
-      lines = await pass(input, scale);
+      const ranges = unsureRanges(lines, meta.height);
+      const covered = ranges.reduce((a, r) => a + r[1] - r[0], 0);
+      if (!ranges.length) break;
+      if (covered > 0.6 * meta.height) { lines = await pass(input, scale); continue; } // most of the picture is unsure: read it all
+      // re-read ONLY the unsure rows at the higher scale; everything else keeps its first reading
+      const got = await readCrops(input, ranges.map(([a, b]) => ({ top: a, height: b - a, upscale: scale })), dark, meta.width);
+      const inRange = (l) => { const cy = (Math.min(...l.map((w) => w.y0)) + Math.max(...l.map((w) => w.y1))) / 2; return ranges.some(([a, b]) => cy >= a && cy < b); };
+      lines = lines.filter((l) => !inRange(l)).concat(got.flat());
     }
     if (extra) lines = lines.concat(await extraLines(input, lines));
     return lines;
@@ -94,15 +146,11 @@ async function createOcr({ extra = true, strips = Math.min(6, Math.max(2, requir
     const meta = await sharp(input).metadata();
     const inside = (w) => known.some((k) => { const cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2; return cx >= k.x0 - 2 && cx <= k.x1 + 2 && cy >= k.y0 - 2 && cy <= k.y1 + 2; });
     const out = [];
-    for (const [t0, t1] of await colouredBands(input)) {
-      const top = Math.max(0, t0), height = Math.min(meta.height, t1) - top;
-      if (height < 8) continue;
-      const crop = await sharp(input).extract({ left: 0, top, width: meta.width, height }).png().toBuffer();
-      for (const l of await pass(crop, 1, 'light')) {
-        const ws = l.map((w) => ({ ...w, y0: w.y0 + top, y1: w.y1 + top })).filter((w) => w.t.length >= 3 && !inside(w));
-        if (ws.length) out.push(ws);
-      }
-    }
+    const bands = [];
+    for (const [t0, t1] of await colouredBands(input)) { const top = Math.max(0, t0), height = Math.min(meta.height, t1) - top; if (height >= 8) bands.push({ top, height, upscale: 1, mode: 'light' }); }
+    if (!bands.length) return out;
+    const got = await readCrops(input, bands, false, meta.width);
+    got.forEach((ls) => { for (const l of ls) { const ws = l.filter((w) => w.t.length >= 3 && !inside(w)); if (ws.length) out.push(ws); } });
     return out;
   }
   return { ocr, close: () => Promise.all(workers.map((w) => w.terminate())) };
