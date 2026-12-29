@@ -103,6 +103,20 @@ function isNameLike(seg) {
   return longest >= 5 && caps <= 4 && caps <= 0.25 * letters.length;
 }
 
+
+// Code names written without spaces ("Win32_ComputerSystem).TotalPhysicalMemory/1GB", "NumberOfLogicalProcessors") are not secrets: they split at the capitals
+// (and at . _ / - ) into pieces that all look like real words. A random key splits into one- and two-letter scraps, so it never passes.
+function looksLikeCodeName(tok) {
+  const parts = [];
+  for (const seg of tok.split(/[^A-Za-z0-9]+/)) for (const m of seg.matchAll(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+/g)) parts.push(m[0]);
+  const letters = parts.filter((p) => /^[A-Za-z]+$/.test(p));
+  if (letters.length < 2 || /\d{4,}/.test(tok)) return false;
+  const wordish = (p) => { const v = (p.match(/[aeiouyAEIOUY]/g) || []).length; return p.length >= 3 && v >= 1 && v / p.length >= 0.2 && v / p.length <= 0.75 && !/[^aeiouyAEIOUY]{5,}/.test(p); };
+  const long = letters.filter((p) => p.length >= 3), scraps = letters.length - long.length;
+  if (long.length < 3 || tok.length < 18 || scraps > 0.25 * letters.length) return false; // three real-looking words and a long run: a short random key must never pass by luck
+  return long.every(wordish) && (tok.match(/\d/g) || []).length <= 3;
+}
+
 // A file name ("Screenshot_2026-12-23_at_3.14.15_PM.png", "IMG_..._final.pdf") is not a secret: nobody hides a key behind a known file extension, and a date in a name is not random.
 // The entropy token stops at the dots, so look at the whole space-separated word around it.
 const FILE_EXT_RE = /\.(?:png|jpe?g|gif|webp|bmp|svg|heic|pdf|txt|md|docx?|xlsx?|pptx?|csv|zip|rar|7z|mp[34]|mov|mkv|avi|wav|html?|css|jsx?|tsx?|py|java|cs|cpp|rs|go|log)$/i;
@@ -134,6 +148,7 @@ function entropyCandidates(line) {
     if (!(/[A-Za-z]/.test(tok) && /\d/.test(tok))) continue;
     if (shannon(tok) < 3.6) continue;
     if (isFileNameWord(line, m.index + off, m.index + off + tok.length)) continue;
+    if (looksLikeCodeName(tok)) continue;
     // Two ordinary words glued by OCR ("Loglar1yapistirirken": the "ı" read as "1", the space too small to see) look like a token.
     // A random key has many digits or many capitals; one digit and at most one capital is prose, not a key.
     { const digits = (tok.match(/\d/g) || []).length, caps = (tok.match(/[A-Z]/g) || []).length;
