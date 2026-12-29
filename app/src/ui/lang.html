@@ -7,15 +7,18 @@
  select:focus{outline:none;border-color:#e9674a}
  select option{background:#1b1b1b;color:#eee}
  select option[disabled]{color:#888}
+ #ok{min-width:120px;height:38px;border:0;border-radius:8px;background:#e9674a;color:#fff;font:inherit;font-size:15px;cursor:pointer}
+ #ok:hover{background:#f07a5f}#ok:focus-visible{outline:2px solid #fff;outline-offset:2px}
  p{margin:0;font-size:12px;color:#8a8a8a;line-height:1.5}
 </style>
 <h1>Choose your language</h1>
 <select id="l" aria-label="Choose your language">
  <option value="" selected disabled>Choose your language</option>
- <option value="tr">Türkçe</option>
  <option value="en">English</option>
+ <option value="tr">Türkçe</option>
 </select>
-<p>You can change it later in Settings.<br>Daha sonra Ayarlar'dan değiştirebilirsin.</p>
+<button id="ok">OK</button>
+<p>You can change it later in Settings.<br>If you do not choose a language, keyblur starts in English.</p>
 <script>
- document.getElementById('l').onchange=(e)=>{ if(e.target.value) kl.pick(e.target.value); };
+ document.getElementById('ok').onclick=()=>kl.pick(document.getElementById('l').value||'en'); // nothing chosen = English
 </script>

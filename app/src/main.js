@@ -476,10 +476,19 @@ app.whenReady().then(async () => {
         const lj = (js) => lw.webContents.executeJavaScript(js);
         check(await lj("document.querySelector('h1').textContent") === 'Choose your language', 'the language window has its title');
         check(await lj("document.querySelectorAll('#l option').length") === 3 && await lj("document.querySelector('#l').selectedOptions[0].textContent") === 'Choose your language', 'the drop-down starts on "Choose your language"');
-        lj("(()=>{const s=document.getElementById('l');s.value='tr';s.dispatchEvent(new Event('change'))})()").catch(() => {}); // the window closes itself, so this call is never answered
-        check(await p === 'tr', 'choosing Türkçe returns tr');
-        const p2 = askLanguage(); const lw2 = askLanguage.win; await new Promise((r) => lw2.webContents.once('did-finish-load', r)); lw2.close();
-        check(await p2 === 'en', 'closing the window without choosing keeps English');
+        check(await lj("[...document.querySelectorAll('#l option')].map((o) => o.value).join()") === ',en,tr', 'English is listed before Türkçe');
+        check(await lj("document.getElementById('ok').textContent") === 'OK' && !/[çğıöşü]/i.test(await lj("document.querySelector('p').textContent")), 'there is an OK button and the note under it is English only');
+        check((await lj("document.querySelector('p').textContent")).includes('starts in English'), 'the note says that English is used when nothing is chosen');
+        let early = false; p.then(() => { early = true; });
+        await lj("(()=>{const s=document.getElementById('l');s.value='tr';s.dispatchEvent(new Event('change'))})()"); await wait(300);
+        check(early === false, 'choosing in the list alone does not close the window');
+        lj("document.getElementById('ok').click()").catch(() => {}); // the window closes itself, so this call is never answered
+        check(await p === 'tr', 'OK after choosing Türkçe returns tr');
+        const p2 = askLanguage(); const lw2 = askLanguage.win; await new Promise((r) => lw2.webContents.once('did-finish-load', r)); await wait(200);
+        lw2.webContents.executeJavaScript("document.getElementById('ok').click()").catch(() => {});
+        check(await p2 === 'en', 'OK with nothing chosen returns English');
+        const p3 = askLanguage(); const lw3 = askLanguage.win; await new Promise((r) => lw3.webContents.once('did-finish-load', r)); lw3.close();
+        check(await p3 === 'en', 'closing the window without choosing keeps English');
       }
       win.close();
     }
