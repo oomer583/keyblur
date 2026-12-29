@@ -4,7 +4,9 @@ const path = require('path');
 const sharp = require('sharp');
 const { createWorker } = require('tesseract.js');
 
-const LANG_PATH = path.join(path.dirname(require.resolve('@tesseract.js-data/eng/package.json')), '4.0.0');
+// Language data variant: '4.0.0' (default) or '4.0.0_best_int' (smaller, less memory). Only these two are accepted.
+const DATA_VARIANT = ['4.0.0', '4.0.0_best_int'].includes(process.env.KEYBLUR_OCR_DATA) ? process.env.KEYBLUR_OCR_DATA : '4.0.0';
+const LANG_PATH = path.join(path.dirname(require.resolve('@tesseract.js-data/eng/package.json')), DATA_VARIANT);
 // Electron makes tesseract.js treat langPath as a URL, so serve the (gzipped) data through its read-only cache instead.
 const fs = require('fs');
 const CACHE_DIR = path.join(require('os').tmpdir(), 'keyblur-lang');
