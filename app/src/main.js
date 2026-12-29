@@ -381,13 +381,26 @@ ipcMain.handle('save', async (_e, n) => {
 });
 ipcMain.on('close', () => { if (preview && !preview.isDestroyed()) preview.close(); job = null; });
 
+// The first-run language window: same dark look as the other keyblur windows, one drop-down. Closing it without choosing keeps English.
+function askLanguage() {
+  return new Promise((resolve) => {
+    const w = new BrowserWindow({ width: 480, height: 320, resizable: false, minimizable: false, maximizable: false, title: 'keyblur', icon: path.join(__dirname, '..', 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon-256.png'), webPreferences: { preload: path.join(__dirname, 'ui', 'lang-preload.js'), contextIsolation: true, sandbox: true, spellcheck: false } });
+    w.setMenuBarVisibility(false);
+    let done = false; const finish = (l) => { if (done) return; done = true; ipcMain.removeListener('lang-pick', onPick); resolve(l === 'tr' ? 'tr' : 'en'); if (!w.isDestroyed()) w.destroy(); };
+    const onPick = (e, l) => { if (e.sender === w.webContents && (l === 'tr' || l === 'en')) finish(l); };
+    ipcMain.on('lang-pick', onPick);
+    w.on('closed', () => finish('en'));
+    w.webContents.on('will-navigate', (e) => e.preventDefault());
+    w.loadFile(path.join(__dirname, 'ui', 'lang.html'));
+    askLanguage.win = w;
+  });
+}
 app.whenReady().then(async () => {
   // Every keyblur window gets T() and the Turkish text from this one preload.
   try { session.defaultSession.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'ui', 'i18n-preload.js') }); } catch (e) { console.error('keyblur: translation preload not registered:', e.message); }
   // First start: ask the language once (not in self-tests). It can be changed later in Settings.
   if (!process.argv.some((a) => /^--[a-z]*test$|^--selftest$/.test(a)) && !['en', 'tr'].includes(readSettingsRaw().lang)) {
-    const r = dialog.showMessageBoxSync({ type: 'question', title: 'keyblur', message: 'Choose your language / Dilini seç', detail: 'You can change it later in Settings.\nDaha sonra Ayarlar\'dan değiştirebilirsin.', buttons: ['English', 'Türkçe'], defaultId: 0, cancelId: 0, noLink: true });
-    const st = readSettingsRaw(); st.lang = r === 1 ? 'tr' : 'en'; writeSettings(st);
+    const lang = await askLanguage(); const st = readSettingsRaw(); st.lang = lang; writeSettings(st);
   }
   // Windows shows notifications only for apps with an id. Running from source (npx electron .) has no installed shortcut,
   // so Electron's docs say to use the exe path as the id there; a packaged app uses the real id.
@@ -457,6 +470,16 @@ app.whenReady().then(async () => {
         lp = loaded(); await sw("document.querySelector('#s-lang button[data-l=en]').click()"); await lp; await wait(300);
         check(cfgGet().lang === 'en' && await sw("document.querySelector('h1').textContent") === 'Settings', 'English again');
         const trKeys = Object.keys(TR); check(trKeys.every((k) => TR[k] && TR[k].trim()), 'no empty Turkish entry (' + trKeys.length + ' texts)');
+      }
+      { // the first-run language window
+        const p = askLanguage(); const lw = askLanguage.win; await new Promise((r) => lw.webContents.once('did-finish-load', r)); await wait(200);
+        const lj = (js) => lw.webContents.executeJavaScript(js);
+        check(await lj("document.querySelector('h1').textContent") === 'Choose your language', 'the language window has its title');
+        check(await lj("document.querySelectorAll('#l option').length") === 3 && await lj("document.querySelector('#l').selectedOptions[0].textContent") === 'Choose your language', 'the drop-down starts on "Choose your language"');
+        lj("(()=>{const s=document.getElementById('l');s.value='tr';s.dispatchEvent(new Event('change'))})()").catch(() => {}); // the window closes itself, so this call is never answered
+        check(await p === 'tr', 'choosing Türkçe returns tr');
+        const p2 = askLanguage(); const lw2 = askLanguage.win; await new Promise((r) => lw2.webContents.once('did-finish-load', r)); lw2.close();
+        check(await p2 === 'en', 'closing the window without choosing keeps English');
       }
       win.close();
     }
