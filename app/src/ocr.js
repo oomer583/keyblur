@@ -4,8 +4,8 @@ const path = require('path');
 const sharp = require('sharp');
 const { createWorker } = require('tesseract.js');
 
-// Language data variant: '4.0.0' (default) or '4.0.0_best_int' (smaller, less memory). Only these two are accepted.
-const DATA_VARIANT = ['4.0.0', '4.0.0_best_int'].includes(process.env.KEYBLUR_OCR_DATA) ? process.env.KEYBLUR_OCR_DATA : '4.0.0';
+// Language data variant: '4.0.0_best_int' (default: smaller, ~40-60% less memory, same detection on the 50 test images) or '4.0.0'. Only these two are accepted.
+const DATA_VARIANT = ['4.0.0', '4.0.0_best_int'].includes(process.env.KEYBLUR_OCR_DATA) ? process.env.KEYBLUR_OCR_DATA : '4.0.0_best_int';
 const LANG_PATH = path.join(path.dirname(require.resolve('@tesseract.js-data/eng/package.json')), DATA_VARIANT);
 // Electron makes tesseract.js treat langPath as a URL, so serve the (gzipped) data through its read-only cache instead.
 const fs = require('fs');
@@ -13,7 +13,7 @@ const CACHE_DIR = path.join(require('os').tmpdir(), 'keyblur-lang');
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 fs.copyFileSync(path.join(LANG_PATH, 'eng.traineddata.gz'), path.join(CACHE_DIR, 'eng.traineddata'));
 
-async function createOcr({ extra = true, strips = Math.min(6, Math.max(2, require('os').cpus().length - 2)), unsure = 0.15 } = {}) {
+async function createOcr({ extra = true, strips = 3, unsure = 0.15 } = {}) {
   const workers = [];
   for (let i = 0; i < strips; i++) {
     const w = await createWorker('eng', 1, { cachePath: CACHE_DIR, cacheMethod: 'readOnly' });
