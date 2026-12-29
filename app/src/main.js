@@ -12,6 +12,7 @@ const { watermark, pillFor } = require('./watermark');
 const names = require('./names');
 const redact = async (...a) => watermark(await redactRaw(...a));
 
+const { t: tt, TR } = require('./i18n');
 const PLACEHOLDER = 'keyblur: scanning… (the image is not ready yet)';
 let ocr = null, tray = null, preview = null;
 let job = null; // { raw: Buffer, regions, revealed:Set, out:Buffer }
@@ -72,7 +73,7 @@ function showPreview() {
 // Keep a reference: a notification that is garbage collected never fires its click event.
 let lastNote = null;
 function notify(body) {
-  lastNote = new Notification({ title: 'keyblur', body, actions: [{ type: 'button', text: 'Edit and share' }] }); // like the Windows Snipping Tool toast: text + one button
+  lastNote = new Notification({ title: 'keyblur', body, actions: [{ type: 'button', text: L('Edit and share') }] }); // like the Windows Snipping Tool toast: text + one button
   lastNote.on('action', () => { if (preview && !preview.isDestroyed()) { preview.show(); preview.focus(); } });
   lastNote.on('failed', (_e, err) => console.error('keyblur: notification failed:', err));
   lastNote.on('click', () => { if (preview && !preview.isDestroyed()) { preview.show(); preview.focus(); } });
@@ -100,6 +101,7 @@ function getSelector() {
   require('./patch-selector')(); // must run before the library creates its overlay view (it reads preload.js then)
   const Screenshots = require('electron-screenshots');
   selector = new (Screenshots.default || Screenshots)({ singleWindow: true }); // library logs only when DEBUG=electron-screenshots is set
+  setOverlayLang();
   // SECURITY: the library would write the RAW image to the clipboard on OK and to a file on Save. We cancel both and
   // send the image through keyblur's scan. The scan runs on the CLEAN crop, so drawings (arrows, text) can never hide a secret from it.
   const viaScan = async (e, buf, data) => {
@@ -158,11 +160,11 @@ async function onHotkey(testRaw, annotated) {
   if (!testRaw && preview && !preview.isDestroyed()) preview.hide(); // never capture our own window
   if (!testRaw) await new Promise((r) => setTimeout(r, 150));
   let raw;
-  try { raw = testRaw || await captureScreen(); } catch (e) { new Notification({ title: 'keyblur', body: 'Could not capture the screen: ' + e.message }).show(); return; }
+  try { raw = testRaw || await captureScreen(); } catch (e) { new Notification({ title: 'keyblur', body: L('Could not capture the screen: ') + e.message }).show(); return; }
   if (process.env.KEYBLUR_RAW_DIR) { // TEST MODE ONLY: keep the raw capture so the detector can be evaluated offline (use FAKE secrets only)
     try { fs.mkdirSync(process.env.KEYBLUR_RAW_DIR, { recursive: true }); fs.writeFileSync(path.join(process.env.KEYBLUR_RAW_DIR, 'raw-' + stamp() + '.png'), raw); } catch (e) { console.error(e); }
   }
-  clipboard.writeText(PLACEHOLDER); // a paste before the scan ends gives this text, never the raw screenshot
+  clipboard.writeText(L(PLACEHOLDER)); // a paste before the scan ends gives this text, never the raw screenshot
   job = { raw, regions: [], revealed: new Set(), out: null, ready: false };
   showPreview();
   preview.showInactive(); // like the Windows Snipping Tool: you stay in the app you were using, the window waits for you
@@ -181,7 +183,7 @@ async function onHotkey(testRaw, annotated) {
   let savedTo = null;
   if (cfgGet().autoSave) { try { const dir = outDir(); savedTo = names.uniquePath(dir, {}); fs.writeFileSync(savedTo, await composed(new Set())); console.log('keyblur: auto-saved the redacted picture'); } catch (e) { savedTo = null; console.error('keyblur: auto-save failed:', e.message); } } // never the raw picture: composed(new Set()) closes every region
   console.log(`keyblur: Screenshot captured (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
-  notify(`Screenshot captured (${((Date.now() - t0) / 1000).toFixed(1)} s). The clipboard has the fully redacted image.${savedTo ? ' Saved to ' + path.basename(path.dirname(savedTo)) + '.' : ''} Click to edit.`);
+  notify(L('Screenshot captured ({s} s). The clipboard has the fully redacted image.', { s: ((Date.now() - t0) / 1000).toFixed(1) }) + (savedTo ? L(' Saved to {folder}.', { folder: path.basename(path.dirname(savedTo)) }) : '') + L(' Click to edit.'));
   if (preview && !preview.isDestroyed()) { preview.flashFrame(true); } // the taskbar button blinks until you open the window (the focus handler stops it)
   const plain = await redactRaw(raw, r.regions, r.revealed);
   send('ready', { image: 'data:image/png;base64,' + plain.toString('base64'), regions: r.regions.map(({ id, x0, y0, x1, y1 }) => ({ id, x0, y0, x1, y1 })) });
@@ -195,6 +197,9 @@ ipcMain.handle('toggle', async (_e, id) => {
   return 'data:image/png;base64,' + (await redactRaw(job.raw, job.regions, job.revealed)).toString('base64'); // the preview shows the watermark as an overlay above the drawings
 });
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+const curLang = () => (readSettingsRaw().lang === 'tr' ? 'tr' : 'en');
+const L = (s, v) => tt(curLang(), s, v);
+const readSettingsRaw = () => { try { return JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch (_e) { return {}; } };
 const readSettings = () => { try { return JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch (_e) { return {}; } };
 ipcMain.handle('recent', () => readSettings().recent || []);
 // The edited picture = (redacted base) + (drawing layer) + (crop). Drawings sit ABOVE the blur and the eraser only removes drawings,
@@ -237,7 +242,9 @@ ipcMain.handle('wm', async (_e, d) => { const w = Math.round(d && d.w), h = Math
 ipcMain.handle('copy', async () => { if (!job || !job.ready) return { ok: false, open: 0 }; await toClipboard(job.revealed); return { ok: true, open: job.revealed.size }; });
 // capture mode (rectangle / full screen) and delay are remembered like in the Snipping Tool; the hotkeys follow them
 const saveMode = (m) => { const st = readSettings(); st.mode = ['window', 'full'].includes(m) ? m : 'rect'; try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e) { /* not critical */ } };
-const cfgGet = () => { const st = readSettings(); return { mode: ['window', 'full'].includes(st.mode) ? st.mode : 'rect', delay: [0, 3, 5, 10].includes(st.delay) ? st.delay : 0, projectFolders: st.projectFolders !== false, autoSave: st.autoSave === true, saveDir: saveDirPath() }; };
+const buildTray = () => { if (tray) tray.setContextMenu(Menu.buildFromTemplate([{ label: L('Capture now (Ctrl+Shift+K)'), click: startFlow }, { label: L('Settings…'), click: openSettings }, { label: L('Quit'), click: () => app.quit() }])); };
+const setOverlayLang = () => { try { if (selector && selector.setLang) selector.setLang({ operation_cancel_title: L('Cancel (Esc)'), operation_save_title: L('Save'), operation_undo_title: L('Undo (Ctrl+Z)'), operation_redo_title: L('Redo (Ctrl+Y)') }); } catch (_e) { /* the overlay keeps its own text */ } };
+const cfgGet = () => { const st = readSettings(); return { mode: ['window', 'full'].includes(st.mode) ? st.mode : 'rect', delay: [0, 3, 5, 10].includes(st.delay) ? st.delay : 0, projectFolders: st.projectFolders !== false, autoSave: st.autoSave === true, saveDir: saveDirPath(), lang: st.lang === 'tr' ? 'tr' : 'en' }; };
 ipcMain.handle('cfg-get', () => cfgGet());
 ipcMain.on('open-folder', () => { shell.openPath(outDir()); });
 const writeSettings = (st) => { try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(st)); } catch (_e2) { /* not critical */ } };
@@ -245,16 +252,20 @@ ipcMain.handle('cfg-set', (_e, c) => { const st = readSettings(); c = c || {};
   if ('delay' in c) st.delay = [0, 3, 5, 10].includes(c.delay) ? c.delay : 0;
   if ('projectFolders' in c) st.projectFolders = c.projectFolders !== false;
   if ('autoSave' in c) st.autoSave = c.autoSave === true; // default OFF; what it saves is always the fully redacted picture
-  writeSettings(st); tellPreviewCfg(); return cfgGet(); });
+  if ('lang' in c && ['en', 'tr'].includes(c.lang)) st.lang = c.lang;
+  writeSettings(st); tellPreviewCfg();
+  if ('lang' in c) { buildTray(); setOverlayLang(); if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.setTitle(L('keyblur settings')); settingsWin.webContents.reload(); } } // the editor window picks the new language when it is opened next
+  return cfgGet(); });
+ipcMain.on('i18n-get', (e) => { const lang = curLang(); e.returnValue = { lang, tr: lang === 'tr' ? TR : {} }; });
 ipcMain.handle('pick-folder', async (e) => { // the person chooses keyblur's own folder (not a project subfolder)
-  const parent = BrowserWindow.fromWebContents(e.sender) || (preview && !preview.isDestroyed() ? preview : undefined); const r = await dialog.showOpenDialog(parent, { title: 'Choose the keyblur save folder', defaultPath: saveDirPath(), properties: ['openDirectory', 'createDirectory'] });
+  const parent = BrowserWindow.fromWebContents(e.sender) || (preview && !preview.isDestroyed() ? preview : undefined); const r = await dialog.showOpenDialog(parent, { title: L('Choose the keyblur save folder'), defaultPath: saveDirPath(), properties: ['openDirectory', 'createDirectory'] });
   if (!r.canceled && r.filePaths[0] && path.isAbsolute(r.filePaths[0])) { const st = readSettings(); st.saveDir = r.filePaths[0]; writeSettings(st); tellPreviewCfg(); }
   return cfgGet(); });
 const tellPreviewCfg = () => { if (preview && !preview.isDestroyed()) preview.webContents.send('cfg', cfgGet()); };
 let settingsWin = null;
 function openSettings() { // one separate, tall window; every switch is on/off and applies at once
   if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.show(); settingsWin.focus(); return settingsWin; }
-  settingsWin = new BrowserWindow({ width: 460, height: 560, minWidth: 400, minHeight: 420, title: 'keyblur settings', icon: path.join(__dirname, '..', 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon-256.png'), autoHideMenuBar: true, backgroundColor: '#232323', show: false, webPreferences: { preload: path.join(__dirname, 'ui', 'settings-preload.js'), contextIsolation: true, sandbox: true } });
+  settingsWin = new BrowserWindow({ width: 460, height: 560, minWidth: 400, minHeight: 420, title: L('keyblur settings'), icon: path.join(__dirname, '..', 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon-256.png'), autoHideMenuBar: true, backgroundColor: '#232323', show: false, webPreferences: { preload: path.join(__dirname, 'ui', 'settings-preload.js'), contextIsolation: true, sandbox: true } });
   settingsWin.setMenuBarVisibility(false);
   settingsWin.webContents.on('will-navigate', (e) => e.preventDefault()); settingsWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   settingsWin.loadFile(path.join(__dirname, 'ui', 'settings.html'));
@@ -289,7 +300,7 @@ function startWinPick(full) {
   const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()), sf = d.scaleFactor;
   const o = process.platform === 'win32' ? screen.dipToScreenPoint({ x: d.bounds.x, y: d.bounds.y }) : { x: d.bounds.x * sf, y: d.bounds.y * sf };
   const W = Math.round(d.size.width * sf), H = Math.round(d.size.height * sf);
-  winRects = full ? [{ x: 0, y: 0, w: W, h: H, title: 'Full screen', full: true }] : listWindows().map((w) => { const x0 = Math.max(0, w.x - o.x), y0 = Math.max(0, w.y - o.y), x1 = Math.min(W, w.x + w.w - o.x), y1 = Math.min(H, w.y + w.h - o.y); return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, title: w.title }; }).filter((w) => w.w > 20 && w.h > 20);
+  winRects = full ? [{ x: 0, y: 0, w: W, h: H, title: L('Full screen'), full: true }] : listWindows().map((w) => { const x0 = Math.max(0, w.x - o.x), y0 = Math.max(0, w.y - o.y), x1 = Math.min(W, w.x + w.w - o.x), y1 = Math.min(H, w.y + w.h - o.y); return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, title: w.title }; }).filter((w) => w.w > 20 && w.h > 20);
   // what a click captures: the window plus every window in front of it that overlaps it, each one whole (like the screen looks there)
   const hits = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   winRects.forEach((w, i) => {
@@ -371,6 +382,13 @@ ipcMain.handle('save', async (_e, n) => {
 ipcMain.on('close', () => { if (preview && !preview.isDestroyed()) preview.close(); job = null; });
 
 app.whenReady().then(async () => {
+  // Every keyblur window gets T() and the Turkish text from this one preload.
+  try { session.defaultSession.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'ui', 'i18n-preload.js') }); } catch (e) { console.error('keyblur: translation preload not registered:', e.message); }
+  // First start: ask the language once (not in self-tests). It can be changed later in Settings.
+  if (!process.argv.some((a) => /^--[a-z]*test$|^--selftest$/.test(a)) && !['en', 'tr'].includes(readSettingsRaw().lang)) {
+    const r = dialog.showMessageBoxSync({ type: 'question', title: 'keyblur', message: 'Choose your language / Dilini seç', detail: 'You can change it later in Settings.\nDaha sonra Ayarlar\'dan değiştirebilirsin.', buttons: ['English', 'Türkçe'], defaultId: 0, cancelId: 0, noLink: true });
+    const st = readSettingsRaw(); st.lang = r === 1 ? 'tr' : 'en'; writeSettings(st);
+  }
   // Windows shows notifications only for apps with an id. Running from source (npx electron .) has no installed shortcut,
   // so Electron's docs say to use the exe path as the id there; a packaged app uses the real id.
   if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'com.oomer583.keyblur' : process.execPath);
@@ -423,6 +441,23 @@ app.whenReady().then(async () => {
       await sw("document.getElementById('s-folders').click()"); await wait(400);
       check(cfgGet().projectFolders === false, 'clicking the project-folders switch turns it OFF');
       check(await ev("typeof kb.openSettings") === 'function' && (await ev("document.querySelectorAll('#m-more button').length")) === 2, 'the preview menu now only has Settings and Open folder');
+      { // language: English by default, Turkish at the click of a button, the window reloads in that language
+        check(cfgGet().lang === 'en' && L('Quit') === 'Quit', 'the language is English by default');
+        const loaded = () => new Promise((r) => win.webContents.once('did-finish-load', r));
+        let lp = loaded(); await sw("document.querySelector('#s-lang button[data-l=tr]').click()"); await lp; await wait(300);
+        check(cfgGet().lang === 'tr' && L('Quit') === 'Çık', 'clicking Türkçe switches the language');
+        check(await sw("document.querySelector('h1').textContent") === 'Ayarlar', 'the settings window shows its title in Turkish');
+        check(await sw("document.querySelector('#foot').textContent") === 'Değişiklikler hemen uygulanır.', 'a settings text is translated');
+        check(await sw("document.querySelector('#s-lang button.on').dataset.l") === 'tr', 'the Türkçe button shows as selected');
+        if (preview && !preview.isDestroyed()) preview.destroy(); showPreview(); await new Promise((r) => preview.webContents.once('did-finish-load', r)); await wait(300);
+        check(await ev("document.getElementById('b-new').title") === 'Yeni ekran görüntüsü (Ctrl+N)', 'the editor tool tips are Turkish');
+        check(await ev("T('Copied · every region is hidden in the copy')") === 'Kopyalandı · kopyada her bölge gizli', 'a message made in the editor is Turkish');
+        check(await ev("T('{n}s',{n:3})") === '3 sn', 'text with a number is filled in');
+        check(L('Screenshot captured ({s} s). The clipboard has the fully redacted image.', { s: '1.2' }).includes('1.2 sn'), 'the notification text is Turkish');
+        lp = loaded(); await sw("document.querySelector('#s-lang button[data-l=en]').click()"); await lp; await wait(300);
+        check(cfgGet().lang === 'en' && await sw("document.querySelector('h1').textContent") === 'Settings', 'English again');
+        const trKeys = Object.keys(TR); check(trKeys.every((k) => TR[k] && TR[k].trim()), 'no empty Turkish entry (' + trKeys.length + ' texts)');
+      }
       win.close();
     }
     console.log(bad ? 'SETTINGSTEST FAILED' : 'SETTINGSTEST ok'); await ocr.close(); app.exit(bad ? 1 : 0); return;
@@ -618,11 +653,11 @@ app.whenReady().then(async () => {
     await ocr.close(); app.quit(); return;
   }
   const ok = globalShortcut.register('CommandOrControl+Shift+K', startFlow); // the one capture key (PrintScreen is left to Windows, so nobody has to change a Windows setting)
-  if (!ok) new Notification({ title: 'keyblur', body: 'Ctrl+Shift+K is already used by another app, so keyblur cannot start from the keyboard. Use the tray icon (Capture now) instead.' }).show();
+  if (!ok) new Notification({ title: 'keyblur', body: L('Ctrl+Shift+K is already used by another app, so keyblur cannot start from the keyboard. Use the tray icon (Capture now) instead.') }).show();
   globalShortcut.register('CommandOrControl+Shift+F', safe); // old behaviour: whole screen at once, no selection
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'icon-32.png')));
   tray.setToolTip('keyblur');
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Capture now (Ctrl+Shift+K)', click: startFlow }, { label: 'Settings…', click: openSettings }, { label: 'Quit', click: () => app.quit() }]));
+  buildTray();
   console.log('keyblur ready. Ctrl+Shift+K registered:', ok);
 });
 app.on('window-all-closed', (e) => e.preventDefault()); // live in the tray

@@ -16,6 +16,8 @@ Take a screenshot, and keyblur hides the secrets in it (API keys, tokens, passwo
 
 Hover a region and an eye icon appears: click it to show or hide that one region. The automatic copy right after the capture is always fully hidden, and so is every saved file. Only when you press Copy (Ctrl+C) yourself, the regions you opened on purpose stay open in that copy (the editor tells you how many), so you can share exactly what you chose.
 
+**Languages:** English and Türkçe. keyblur asks once on the first start; change it any time in Settings (⋯ → Settings… → Language). The editor window picks up the new language the next time it opens.
+
 ## 🧱 The blur cannot be undone
 A normal blur or pixelation keeps information that tools like Depix and Unredacter can recover. keyblur throws the secret's pixels away and draws **made-up blurred text** that does not depend on the secret at all. The tests check this directly: scrambling the pixels under a block gives a byte-identical result.
 

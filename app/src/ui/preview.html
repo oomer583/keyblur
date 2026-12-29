@@ -119,19 +119,19 @@
  function layout(){ const im=$('img'),w=$('wrap'); const aw=w.clientWidth-52, ah=w.clientHeight-52; scale=Math.min(1,aw/im.naturalWidth,ah/im.naturalHeight); im.style.width=(im.naturalWidth*scale)+'px'; sizeAnn(); placeCrop(); }
  function place(d){ const g=d._g; d.style.left=g.x0*scale+'px'; d.style.top=g.y0*scale+'px'; d.style.width=(g.x1-g.x0)*scale+'px'; d.style.height=(g.y1-g.y0)*scale+'px'; }
  addEventListener('resize',()=>{ if(!$('img').naturalWidth) return; layout(); document.querySelectorAll('.eye').forEach(place); });
- kb.onScanning(()=>{ $('fog').style.display='flex'; $('copy').disabled=true; $('msg').textContent='Scanning… the clipboard only holds a "scanning" text for now'; });
+ kb.onScanning(()=>{ $('fog').style.display='flex'; $('copy').disabled=true; $('msg').textContent=T('Scanning… the clipboard only holds a "scanning" text for now'); });
  // The red pulse means "a new capture is here". It keeps going until the person touches the window (mouse, key or click).
 let seenTimer=null;
 function armSeen(){ clearTimeout(seenTimer); seenTimer=setTimeout(()=>{ const stop=()=>{ $('wrap').classList.remove('pulse'); ['mousedown','keydown','wheel'].forEach(t=>window.removeEventListener(t,stop,true)); window.removeEventListener('mousemove',move,true); }; let moved=0; const move=()=>{ if(++moved>6) stop(); }; ['mousedown','keydown','wheel'].forEach(t=>window.addEventListener(t,stop,true)); window.addEventListener('mousemove',move,true); },1200); }
 kb.onReady(({image,regions:r})=>{ regions=r; revealed=new Set(); resetEditor(); $('wrap').classList.remove('pulse'); void $('wrap').offsetWidth; $('wrap').classList.add('pulse'); armSeen(); $('img').src=image; $('fog').style.display='none'; $('copy').disabled=false;
-   $('msg').textContent=r.length? r.length+' region(s) hidden · hover a region and click to show/hide it · the automatic copy is fully hidden · Copy (Ctrl+C) keeps the regions you opened · Save always hides every region' : 'No secrets found · the clipboard has the original screenshot';
+   $('msg').textContent=r.length? T('{n} region(s) hidden · hover a region and click to show/hide it · the automatic copy is fully hidden · Copy (Ctrl+C) keeps the regions you opened · Save always hides every region',{n:r.length}) : T('No secrets found · the clipboard has the original screenshot');
    $('img').onload=()=>{ layout(); document.querySelectorAll('.eye').forEach(e=>e.remove()); regions.forEach(mkEye); }; });
 function mkEye(g){ const d=document.createElement('div'); d.className='eye'+(revealed.has(g.id)?' rev':''); d._g=g; place(d); d.innerHTML='<span>👁</span>';
   d.onclick=async()=>{ $('img').src=await kb.toggle(g.id); d.classList.toggle('rev'); revealed.has(g.id)?revealed.delete(g.id):revealed.add(g.id); }; $('stage').appendChild(d); }
 
 // ---------- top bar: capture mode + delay menus ----------
 let cfg={mode:'rect',delay:0,projectFolders:true};
-function showCfg(){ $('mode-ic').innerHTML='<use href="#i-'+(cfg.mode==='full'?'full':cfg.mode==='window'?'win':'rect')+'"/>'; $('delay-t').textContent=cfg.delay?cfg.delay+'s':'';
+function showCfg(){ $('mode-ic').innerHTML='<use href="#i-'+(cfg.mode==='full'?'full':cfg.mode==='window'?'win':'rect')+'"/>'; $('delay-t').textContent=cfg.delay?T('{n}s',{n:cfg.delay}):'';
   document.querySelectorAll('#m-mode button').forEach(b=>b.firstChild.textContent=b.dataset.mode===cfg.mode?'✓':''); document.querySelectorAll('#m-delay button').forEach(b=>b.firstChild.textContent=(+b.dataset.d)===cfg.delay?'✓':''); }
 kb.settings().then(s=>{ cfg=s; showCfg(); });
 function menu(id,btn){ const m=$(id), was=m.classList.contains('show'); closeMenus(); if(!was){ m.classList.add('show'); const r=$(btn).getBoundingClientRect(); m.style.left=r.left+'px'; } }
@@ -191,13 +191,13 @@ function rectOf(r){ return {x:Math.min(r.x0,r.x1),y:Math.min(r.y0,r.y1),w:Math.a
 function placeCrop(){ const b=$('cropbox'); const c=pend?rectOf(pend):crop; if(!c||!ann.width){ b.style.display='none'; return; } const k=ann.getBoundingClientRect().width/ann.width||scale; b.style.display='block'; b.style.left=c.x*k+'px'; b.style.top=c.y*k+'px'; b.style.width=c.w*k+'px'; b.style.height=c.h*k+'px'; }
 function placeBlur(){ const b=$('blurbox'); if(!bpend||!ann.width){ b.style.display='none'; return; } const c=rectOf(bpend), k=ann.getBoundingClientRect().width/ann.width||scale; b.style.display='block'; b.style.left=c.x*k+'px'; b.style.top=c.y*k+'px'; b.style.width=c.w*k+'px'; b.style.height=c.h*k+'px'; }
 function cancelBlur(){ bpend=null; placeBlur(); }
-async function addBlurBox(b){ const r=await kb.addBox(b); if(!r) return; const g={id:r.id,x0:r.x0,y0:r.y0,x1:r.x1,y1:r.y1}; regions.push(g); $('img').src=r.image; mkEye(g); $('msg').textContent='Area hidden · hover it and click to show it again · the clipboard has every box closed'; }
+async function addBlurBox(b){ const r=await kb.addBox(b); if(!r) return; const g={id:r.id,x0:r.x0,y0:r.y0,x1:r.x1,y1:r.y1}; regions.push(g); $('img').src=r.image; mkEye(g); $('msg').textContent=T('Area hidden · hover it and click to show it again · the clipboard has every box closed'); }
 function cancelPend(){ pend=null; $('cropbar').style.display='none'; placeCrop(); }
 $('cropok').onclick=()=>{ if(!pend) return; const c=rectOf(pend); crop={x:Math.round(c.x),y:Math.round(c.y),w:Math.round(c.w),h:Math.round(c.h)}; pend=null; $('cropbar').style.display='none'; placeCrop(); btns(); commit(); setTool('select'); };
 $('cropno').onclick=cancelPend; $('cropreset').onclick=()=>{ crop=null; placeCrop(); btns(); commit(); };
 function undo(){ if(!undoSt.length) return; redoSt.push(JSON.stringify(strokes)); strokes=JSON.parse(undoSt.pop()); render(); btns(); commit(); }
 function redo(){ if(!redoSt.length) return; undoSt.push(JSON.stringify(strokes)); strokes=JSON.parse(redoSt.pop()); render(); btns(); commit(); }
-$('b-undo').onclick=undo; $('b-redo').onclick=redo; $('b-copy').onclick=async()=>{ clearTimeout(ct); await kb.edit({ann:strokes.length?ann.toDataURL('image/png'):null,crop}); const r=await kb.copy(); $('msg').textContent=r&&r.open? 'Copied · '+r.open+' region(s) you opened are VISIBLE in this copy' : 'Copied · every region is hidden in the copy'; };
+$('b-undo').onclick=undo; $('b-redo').onclick=redo; $('b-copy').onclick=async()=>{ clearTimeout(ct); await kb.edit({ann:strokes.length?ann.toDataURL('image/png'):null,crop}); const r=await kb.copy(); $('msg').textContent=r&&r.open? T('Copied · {n} region(s) you opened are VISIBLE in this copy',{n:r.open}) : T('Copied · every region is hidden in the copy'); };
 $('b-new').onclick=()=>kb.newShot();
 function resetEditor(){ strokes=[]; undoSt=[]; redoSt=[]; cur=null; crop=null; pend=null; setTool('select'); $('cropbar').style.display='none'; placeCrop(); render(); btns(); }
 

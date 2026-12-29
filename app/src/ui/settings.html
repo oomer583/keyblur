@@ -16,6 +16,7 @@
  .btns{display:flex;gap:8px;margin-top:8px}
  .btn{height:32px;padding:0 14px;border-radius:6px;border:1px solid #555;background:#2e2e2e;color:#eee;font:inherit;cursor:pointer}
  .btn:hover{background:#3b3b3b}
+ .seg{display:flex;gap:6px}.seg .btn.on{background:#e9674a;border-color:#e9674a;color:#fff}
  #foot{padding:10px 22px 14px;font-size:12px;color:#8a8a8a;border-top:1px solid #333}
 </style>
 <h1>Settings</h1>
@@ -23,14 +24,16 @@
  <div class="row"><div class="tx"><div class="t">One folder per project</div><div class="d">A screenshot you name goes into a folder with the project's name, inside the save folder.</div></div><button class="sw" id="s-folders" role="switch" aria-label="One folder per project"></button></div>
  <div class="row"><div class="tx"><div class="t">Auto-save every capture</div><div class="d">Saves the redacted copy right after each capture. Off by default. The original picture is never saved.</div></div><button class="sw" id="s-auto" role="switch" aria-label="Auto-save every capture"></button></div>
  <div class="row" style="display:block"><div class="t">Save folder</div><div class="d">keyblur's own folder. Project folders are created inside it, not instead of it.</div><span class="path" id="dir"></span><div class="btns"><button class="btn" id="b-pick">Change…</button><button class="btn" id="b-open">Open folder</button></div></div>
+ <div class="row"><div class="tx"><div class="t">Language</div><div class="d">The language of keyblur windows and notifications.</div></div><div class="seg" id="s-lang"><button class="btn" data-l="en">English</button><button class="btn" data-l="tr">Türkçe</button></div></div>
 </div>
 <div id="foot">Changes apply at once.</div>
 <script>
  const $=(i)=>document.getElementById(i); let cfg={};
- function show(){ $('s-folders').classList.toggle('on',!!cfg.projectFolders); $('s-folders').setAttribute('aria-checked',!!cfg.projectFolders); $('s-auto').classList.toggle('on',!!cfg.autoSave); $('s-auto').setAttribute('aria-checked',!!cfg.autoSave); $('dir').textContent=cfg.saveDir||''; }
+ function show(){ $('s-folders').classList.toggle('on',!!cfg.projectFolders); $('s-folders').setAttribute('aria-checked',!!cfg.projectFolders); $('s-auto').classList.toggle('on',!!cfg.autoSave); $('s-auto').setAttribute('aria-checked',!!cfg.autoSave); $('dir').textContent=cfg.saveDir||''; document.querySelectorAll('#s-lang button').forEach(b=>b.classList.toggle('on',b.dataset.l===cfg.lang)); }
  $('s-folders').onclick=async()=>{ cfg=await ks.set({projectFolders:!cfg.projectFolders}); show(); };
  $('s-auto').onclick=async()=>{ cfg=await ks.set({autoSave:!cfg.autoSave}); show(); };
  $('b-pick').onclick=async()=>{ cfg=await ks.pick(); show(); };
  $('b-open').onclick=()=>ks.open();
+ $('s-lang').onclick=async(e)=>{ const b=e.target.closest('button'); if(!b||b.dataset.l===cfg.lang) return; cfg=await ks.set({lang:b.dataset.l}); show(); };
  ks.get().then((c)=>{ cfg=c; show(); });
 </script>
