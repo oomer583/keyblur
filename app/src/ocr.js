@@ -13,7 +13,7 @@ const CACHE_DIR = path.join(require('os').tmpdir(), 'keyblur-lang');
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 fs.copyFileSync(path.join(LANG_PATH, 'eng.traineddata.gz'), path.join(CACHE_DIR, 'eng.traineddata'));
 
-async function createOcr({ extra = true, strips = 3, unsure = 0.15 } = {}) {
+async function createOcr({ extra = true, strips = 2, unsure = 0.15 } = {}) {
   const workers = [];
   for (let i = 0; i < strips; i++) {
     const w = await createWorker('eng', 1, { cachePath: CACHE_DIR, cacheMethod: 'readOnly' });
