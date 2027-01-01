@@ -46,6 +46,9 @@ const PATTERNS = [
   // "my secrets are A1b2c3 and Z9y8x7": every following token that has a digit/symbol (joined by , ; & and/ve/ile) is a secret
   ['said_secret', '(?:secrets?|passwords?|keys?|tokens?|credentials?|api\\s*keys?|[sş]ifre(?:ler)?(?:im)?)\\s*(?:is|are|was|were|=|:)\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{4,}(?:(?:\\s*[,;&]\\s*|\\s+(?:and|ve|ile|&)\\s+|\\s+)(?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{4,}){0,6})', 'i', 1],
   ['said_password', '(?:password|passwd|passcode|pwd)\\s*(?:is|was)\\s*[:=]?\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{3,}(?:\\s+(?=\\S*[\\d!@#$%^&*|])[^\\s"\',;]+){0,2}|[^\\s"\',;]{6,})', 'i', 1],
+  // "The password for the test account is PoVSVpx3!240": a short phrase ("for/of ...", up to 5 words) sits between the label and "is/was".
+  // The value must hold a digit or symbol (no plain-word alternative), so "password for this user is stored in the vault" stays clean.
+  ['said_password_for', '(?:password|passwd|passcode|pwd)\\s+(?:for|of)\\s+(?:[^\\s"\',;]+\\s+){1,5}?(?:is|was)\\s*[:=]?\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{4,})', 'i', 1],
   // Turkish: "Şifrem Zq8!..." / "parola: ..." (value must contain a digit or symbol, to skip normal words)
   ['tr_password', '(?<![A-Za-z0-9_])[sSşŞ]ifre(?:m|miz|si)?\\s*(?:[:=]|is|:)?\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{6,})', 'i', 1],
   ['tr_password2', '(?<![A-Za-z0-9_])parola(?:m|miz|si)?\\s*(?:[:=])?\\s*["\']?((?=[^\\s"\',;]*[\\d!@#$%^&*])[^\\s"\',;]{6,})', 'i', 1],
