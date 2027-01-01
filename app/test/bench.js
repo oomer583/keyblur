@@ -25,7 +25,7 @@ const coverage = (g, ps) => Math.min(1, ps.reduce((s, p) => s + inter(g, p), 0) 
 // ---- child mode: run ONE config, print one JSON line ----
 if (argv[0] === '--one') {
   const dir = argv[1], strips = +argv[2], gtDir = argv[3];
-  const gt = gtDir ? [...readCsv(path.join(gtDir, 'ground_truth.csv')), ...readCsv(path.join(gtDir, 'web_ground_truth.csv'))] : [];
+  const gt = process.env.KB_GT ? process.env.KB_GT.split(',').flatMap((f) => readCsv(f)) : gtDir ? [...readCsv(path.join(gtDir, 'ground_truth.csv')), ...readCsv(path.join(gtDir, 'web_ground_truth.csv'))] : [];
   const { createOcr } = require('../src/ocr');
   const { detectFromLines } = require('../src/detect');
   const log = console.log; console.log = () => {}; // silence engine timing lines
@@ -56,7 +56,8 @@ if (argv[0] === '--one') {
 // ---- parent mode ----
 const root = path.join(__dirname, '..', '..', 'testdata');
 const dir = path.resolve(opt('images', path.join(root, 'images')));
-const useGt = !opt('images'); // ground truth only matches the bundled fake images
+const useGt = !opt('images') || !!opt('gt'); // ground truth only matches the bundled fake images (or the file given with --gt)
+if (opt('gt')) process.env.KB_GT = path.resolve(opt('gt'));
 const dataList = opt('data', '4.0.0,4.0.0_best_int').split(',');
 const workerList = opt('workers', '2,3,4,6').split(',').map(Number);
 const repeat = Math.max(1, +opt('repeat', '1'));
