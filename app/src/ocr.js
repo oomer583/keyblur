@@ -20,6 +20,23 @@ async function createOcr({ extra = true, strips = 2, unsure = 0.15 } = {}) {
     await w.setParameters({ tessedit_pageseg_mode: '6' });
     workers.push(w);
   }
+  // Strip borders: the even split point of each border, moved to the nearest blank pixel row (no text ink) within +-12% of the
+  // image height, so a border does not slice through a line of text (OCR read cut lines differently depending on the worker count).
+  async function stripCuts(base, sw, sh, n) {
+    const cuts = [0];
+    if (n > 1) {
+      const { data } = await sharp(base).raw().toBuffer({ resolveWithObject: true });
+      const blank = (y) => { let mn = 255, mx = 0; for (let x = 0, o = y * sw; x < sw; x++) { const v = data[o + x]; if (v < mn) mn = v; if (v > mx) mx = v; } return mx - mn < 24; };
+      const win = Math.round(sh * 0.12);
+      for (let i = 1; i < n; i++) {
+        const t = Math.round((i * sh) / n); let best = t;
+        for (let d = 0; d <= win; d++) { if (t + d < sh && blank(t + d)) { best = t + d; break; } if (t - d > cuts[i - 1] && blank(t - d)) { best = t - d; break; } }
+        cuts.push(best);
+      }
+    }
+    cuts.push(sh);
+    return cuts;
+  }
   // returns lines: [[{t,x0,y0,x1,y1}]] in ORIGINAL image pixels
   async function pass(input, upscale, mode) { const t0 = Date.now(); try { return await pass_(input, upscale, mode); } finally { console.log(`keyblur timing: OCR pass ${upscale}x${mode ? ' ' + mode : ''} ${Date.now() - t0} ms (${workers.length} workers)`); } }
   async function pass_(input, upscale, mode) {
@@ -33,9 +50,10 @@ async function createOcr({ extra = true, strips = 2, unsure = 0.15 } = {}) {
     if (upscale !== 1) pipe = pipe.resize(Math.round(W * upscale), Math.round(H * upscale), { kernel: 'cubic' });
     const base = await pipe.png().toBuffer();
     const sh = Math.round(H * upscale), sw = Math.round(W * upscale);
-    const n = workers.length, h = Math.ceil(sh / n), ov = Math.round(40 * upscale);
+    const n = workers.length, ov = Math.round(40 * upscale);
+    const cuts = await stripCuts(base, sw, sh, n);
     const parts = await Promise.all(workers.map(async (w, i) => {
-      const top = Math.max(0, i * h - ov), bot = Math.min(sh, (i + 1) * h + ov);
+      const top = Math.max(0, cuts[i] - ov), bot = Math.min(sh, cuts[i + 1] + ov);
       const buf = await sharp(base).extract({ left: 0, top, width: sw, height: bot - top }).png().toBuffer();
       const r = await w.recognize(buf, {}, { blocks: true });
       const lines = [];
@@ -45,7 +63,7 @@ async function createOcr({ extra = true, strips = 2, unsure = 0.15 } = {}) {
           const t = (wd.text || '').trim();
           if (!t) continue;
           const cy = (wd.bbox.y0 + wd.bbox.y1) / 2 + top;
-          if (cy < i * h || cy >= (i + 1) * h) continue; // keep only this strip's own rows (overlap duplicates dropped)
+          if (cy < cuts[i] || cy >= cuts[i + 1]) continue; // keep only this strip's own rows (overlap duplicates dropped)
           ws.push({ c: wd.confidence, t, x0: wd.bbox.x0 / upscale, y0: (wd.bbox.y0 + top) / upscale, x1: wd.bbox.x1 / upscale, y1: (wd.bbox.y1 + top) / upscale });
         }
         if (ws.length) lines.push(ws);

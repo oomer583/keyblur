@@ -31,7 +31,7 @@ if (argv[0] === '--one') {
   const log = console.log; console.log = () => {}; // silence engine timing lines
   (async () => {
     const t0 = Date.now();
-    const o = await createOcr({ strips });
+    const o = await createOcr({ strips, ...(process.env.KB_OPTS ? JSON.parse(process.env.KB_OPTS) : {}) });
     const startMs = Date.now() - t0;
     const imgs = fs.readdirSync(dir).filter((f) => /\.(png|jpg|jpeg)$/i.test(f)).sort();
     const rows = []; let peak = process.memoryUsage().rss;
