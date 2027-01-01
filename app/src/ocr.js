@@ -113,10 +113,13 @@ async function createOcr({ extra = true, strips = 2, unsure = 0.15 } = {}) {
     const ws = lines.flat().filter((w) => w.t.length >= 4);
     return ws.length ? ws.filter((w) => w.c < 60).length / ws.length : 0;
   };
+  // Secret-shaped: letters mixed with digits (8+), a URL/credential marker, or a long digit run. Plain words never qualify.
+  const secretish = (t) => (t.length >= 8 && /\d/.test(t) && /[A-Za-z]/.test(t)) || /:\/\/|@|[_-][A-Za-z0-9]{12,}/.test(t) || /\d(?:[\s-]?\d){11,}/.test(t) || /(?:pass|secret|token|key|pwd)/i.test(t);
   // Rows that hold unsure words (low confidence), merged into row ranges.
   function unsureRanges(lines, H) {
     const r = [];
-    for (const l of lines) if (l.some((w) => w.t.length >= 4 && w.c < 60)) r.push([Math.max(0, Math.floor(Math.min(...l.map((w) => w.y0))) - 8), Math.min(H, Math.ceil(Math.max(...l.map((w) => w.y1))) + 8)]);
+    // only rows that could hold a secret are worth a second, slower reading: a secret-shaped token plus a not-sure word (confidence < 75) on the same row
+    for (const l of lines) if ((l.some((w) => secretish(w.t)) || secretish(l.map((w) => w.t).join(' '))) && l.some((w) => w.t.length >= 4 && w.c < 75)) r.push([Math.max(0, Math.floor(Math.min(...l.map((w) => w.y0))) - 8), Math.min(H, Math.ceil(Math.max(...l.map((w) => w.y1))) + 8)]);
     r.sort((a, b) => a[0] - b[0]);
     const m = [];
     for (const x of r) { const last = m[m.length - 1]; if (last && x[0] <= last[1] + 12) last[1] = Math.max(last[1], x[1]); else m.push([...x]); }
